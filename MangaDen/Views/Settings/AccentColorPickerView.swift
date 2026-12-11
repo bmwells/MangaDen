@@ -25,7 +25,7 @@ struct AccentColorPickerView: View {
     }
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
                     // Grid of color options
@@ -49,7 +49,7 @@ struct AccentColorPickerView: View {
                                             
                                             Image(systemName: "checkmark")
                                                 .font(.system(size: 20, weight: .bold))
-                                                .foregroundColor(.white)
+                                                .foregroundStyle(.white)
                                                 .shadow(color: .black, radius: 1)
                                         }
                                     }
@@ -57,7 +57,7 @@ struct AccentColorPickerView: View {
                                     
                                     Text(colorOption.displayName)
                                         .font(.caption)
-                                        .foregroundColor(.primary)
+                                        .foregroundStyle(.primary)
                                         .multilineTextAlignment(.center)
                                         .lineLimit(2)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -81,7 +81,7 @@ struct AccentColorPickerView: View {
                         isPresented = false
                     }
                     .font(.title2)
-                    .foregroundColor(.red)
+                    .foregroundStyle(.red)
                 }
                 
                 ToolbarItem(placement: .navigationBarTrailing) {

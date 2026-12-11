@@ -10,17 +10,32 @@ import WebKit
 class WebViewUserAgentManager {
     
     // MARK: - User Agent Configuration
-    
-    // Function to set desktop user agent for scraping
-    static func setDesktopUserAgent(for webView: WKWebView) {
-        let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
-        webView.customUserAgent = desktopUserAgent
+
+    static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+    static let mobileUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 Mobile/15E148 Safari/604.1"
+
+    /// True for sites that must see the web view's real user agent. Their browser checks
+    /// (Cloudflare's "verify you are human", batcave.biz's own check page) compare the claimed
+    /// browser with how the page actually behaves, so the Chrome-on-Mac and older-Safari agents
+    /// above make the check fail and start over forever.
+    static func needsDefaultUserAgent(_ url: URL?) -> Bool {
+        ReadComicsOnlineSite.isReadComicsOnline(url) || BatCaveSite.isBatCave(url)
     }
-    
+
+    /// The agent a web view should use for `url`: the given one, or nil (the real agent) for sites
+    /// that need it.
+    static func userAgent(_ preferred: String, for url: URL?) -> String? {
+        needsDefaultUserAgent(url) ? nil : preferred
+    }
+
+    // Function to set desktop user agent for scraping
+    static func setDesktopUserAgent(for webView: WKWebView, url: URL? = nil) {
+        webView.customUserAgent = userAgent(desktopUserAgent, for: url ?? webView.url)
+    }
+
     // Function to set mobile user agent for display
-    static func setMobileUserAgent(for webView: WKWebView) {
-        let mobileUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 Mobile/15E148 Safari/604.1"
-        webView.customUserAgent = mobileUserAgent
+    static func setMobileUserAgent(for webView: WKWebView, url: URL? = nil) {
+        webView.customUserAgent = userAgent(mobileUserAgent, for: url ?? webView.url)
     }
     
     // Function to force desktop view using JavaScript

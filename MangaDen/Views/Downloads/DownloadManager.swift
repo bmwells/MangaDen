@@ -34,25 +34,35 @@ class DownloadManager: ObservableObject {
     private init() {
         loadDownloadState()
     }
+
+    /// Carries on with chapters still queued (from the last run, say) unless a download is running
+    /// or the queue is paused. Called when the Downloads page opens.
+    func resumePendingDownloads() {
+        guard !isDownloading && !isPaused,
+              downloadQueue.contains(where: { $0.status == .queued }) else { return }
+        print("DownloadManager: Resuming \(downloadQueue.count) queued chapters")
+        startNextDownload()
+    }
+
+    /// Queues `chapter` unless it is queued already. Entries left for it in the completed or failed
+    /// lists (it was uninstalled, or its download failed) are dropped, so it can be downloaded again.
+    @discardableResult
+    private func enqueue(_ chapter: Chapter) -> Bool {
+        guard !downloadQueue.contains(where: { $0.chapter.id == chapter.id }) else { return false }
+        completedDownloads.removeAll { $0.chapter.id == chapter.id }
+        failedDownloads.removeAll { $0.chapter.id == chapter.id }
+        downloadQueue.append(DownloadTask(chapter: chapter))
+        return true
+    }
     
     // MARK: - Public Methods
     
     func addToDownloadQueue(chapter: Chapter) {
-        // Check if already in queue or completed
-        guard !downloadQueue.contains(where: { $0.chapter.id == chapter.id }) &&
-              !completedDownloads.contains(where: { $0.chapter.id == chapter.id }) &&
-              !failedDownloads.contains(where: { $0.chapter.id == chapter.id }) else {
-            return
-        }
-        
-        let task = DownloadTask(chapter: chapter)
-        downloadQueue.append(task)
+        guard enqueue(chapter) else { return }
         saveDownloadState()
         
-        // Only start downloading if this is the FIRST chapter added to an empty queue
-        // and not already downloading and not paused
-        if !isDownloading && !isPaused && downloadQueue.count == 1 {
-            print("DownloadManager: First chapter added to empty queue, starting download automatically")
+        // Start it unless a download is running (it will move on to this one) or the queue is paused
+        if !isDownloading && !isPaused {
             startNextDownload()
         }
     }
@@ -72,10 +82,8 @@ class DownloadManager: ObservableObject {
                 continue
             }
             
-            // Check if already in queue or completed
-            guard !downloadQueue.contains(where: { $0.chapter.id == chapter.id }) &&
-                  !completedDownloads.contains(where: { $0.chapter.id == chapter.id }) &&
-                  !failedDownloads.contains(where: { $0.chapter.id == chapter.id }) else {
+            // Skip chapters already queued
+            guard !downloadQueue.contains(where: { $0.chapter.id == chapter.id }) else {
                 continue
             }
             
@@ -91,20 +99,15 @@ class DownloadManager: ObservableObject {
         let sortedChapters = eligibleChapters.sorted { $0.chapterNumber < $1.chapterNumber }
         
         // Add sorted chapters to queue
-        for chapter in sortedChapters {
-            let task = DownloadTask(chapter: chapter)
-            downloadQueue.append(task)
+        for chapter in sortedChapters where enqueue(chapter) {
             chaptersAdded += 1
         }
         
         saveDownloadState()
         
-        // Only start downloading if chapters were added to an EMPTY queue
-        // and not already downloading and not paused
-        if chaptersAdded > 0 {
-            if !isDownloading && !isPaused && downloadQueue.count == chaptersAdded {
-                startNextDownload()
-            }
+        // Start unless a download is running (it will move on to these) or the queue is paused
+        if chaptersAdded > 0 && !isDownloading && !isPaused {
+            startNextDownload()
         }
     }
     
@@ -238,6 +241,7 @@ class DownloadManager: ObservableObject {
         guard isPaused else { return } // Already running
         
         isPaused = false
+        saveDownloadState()
         
         // CRITICAL: Notify ReaderViewJava that downloads can resume
         NotificationCenter.default.post(name: .downloadsResumed, object: nil)
@@ -277,7 +281,7 @@ class DownloadManager: ObservableObject {
     
     private func startNextDownload() {
         guard !isDownloading && !isPaused,
-              let nextTaskIndex = downloadQueue.firstIndex(where: { $0.status == .queued }) else {
+              let nextTaskId = downloadQueue.first(where: { $0.status == .queued })?.id else {
             return
         }
         
@@ -289,28 +293,29 @@ class DownloadManager: ObservableObject {
         }
         
         // Add a small delay to ensure cleanup
-        Task {
+        Task { [weak self] in
             try? await Task.sleep(nanoseconds: 400_000_000) // 0.4 second delay
-            
-            await MainActor.run {
-                guard !self.isDownloading && !self.isPaused else { return }
-                
-                self.isDownloading = true
-                var task = self.downloadQueue[nextTaskIndex]
-                task.status = .downloading
-                task.startTime = Date()
-                task.progress = 0.1
-                self.downloadQueue[nextTaskIndex] = task
-                self.currentTask = task
-                
-                // Create new ReaderViewJava for this download
-                self.currentReaderJava = ReaderViewJava()
-                
-                // Store the async task
-                self.currentDownloadTask = Task { [weak self] in
-                    guard let self = self else { return }
-                    await self.downloadChapter(task: task)
-                }
+
+            // The queue may have changed during the delay, so find the task again by id
+            guard let self, !self.isDownloading, !self.isPaused,
+                  let nextTaskIndex = self.downloadQueue.firstIndex(where: { $0.id == nextTaskId && $0.status == .queued }) else {
+                return
+            }
+
+            self.isDownloading = true
+            var task = self.downloadQueue[nextTaskIndex]
+            task.status = .downloading
+            task.startTime = Date()
+            task.progress = 0.1
+            self.downloadQueue[nextTaskIndex] = task
+            self.currentTask = task
+
+            // Create new ReaderViewJava for this download
+            self.currentReaderJava = ReaderViewJava()
+
+            // Store the async task
+            self.currentDownloadTask = Task { [weak self] in
+                await self?.downloadChapter(task: task)
             }
         }
     }
@@ -457,10 +462,23 @@ class DownloadManager: ObservableObject {
     private func waitForImagesToLoad(readerJava: ReaderViewJava, task: DownloadTask) async -> Bool {
         var attempts = 0
         let maxAttempts = 300 // 300 seconds total wait (1 second per attempt)
-        
+        var secondsBlockedByCheck = 0
+
         while (readerJava.isLoading || readerJava.images.isEmpty) && attempts < maxAttempts {
             if Task.isCancelled || isPaused {
                 return false
+            }
+
+            // A "verify you are human" page usually clears itself within seconds and reloads into the
+            // chapter. One still up after 45 s needs the person, so fail with a message saying so.
+            if readerJava.isBlockedBySecurityCheck && readerJava.images.isEmpty {
+                secondsBlockedByCheck += 1
+                if secondsBlockedByCheck >= 45 {
+                    readerJava.error = readerJava.securityCheckMessage
+                    return false
+                }
+            } else {
+                secondsBlockedByCheck = 0
             }
             
             // Update progress using reader state
@@ -567,7 +585,7 @@ class DownloadManager: ObservableObject {
                 "minimumImagesRequired": MINIMUM_IMAGES_REQUIRED
             ]
             
-            let infoData = try JSONSerialization.data(withJSONObject: chapterInfo)
+            let infoData = try JSONSerialization.safeData(withJSONObject: chapterInfo)
             try infoData.write(to: infoPath, options: .atomic)
                         
             // Mark as completed
@@ -682,42 +700,19 @@ class DownloadManager: ObservableObject {
     }
     
     private func updateChapterDownloadStatus(chapterId: UUID, isDownloaded: Bool, fileSize: Int64? = nil) {
-        // Find and update the title containing this chapter
-        do {
-            let fileManager = FileManager.default
-            guard let documentsDirectory = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-                return
+        // Update the title containing this chapter, as it is stored now
+        var updated = false
+        TitleStore.updateAll(stopAfterFirstChange: true) { title in
+            guard let index = title.chapters.firstIndex(where: { $0.id == chapterId }) else { return false }
+            title.chapters[index].isDownloaded = isDownloaded
+            if let fileSize {
+                title.chapters[index].fileSize = fileSize
             }
-            
-            let titlesDirectory = documentsDirectory.appendingPathComponent("Titles")
-            let titleFiles = try fileManager.contentsOfDirectory(at: titlesDirectory, includingPropertiesForKeys: nil)
-            
-            for file in titleFiles where file.pathExtension == "json" {
-                do {
-                    let data = try Data(contentsOf: file)
-                    var title = try JSONDecoder().decode(Title.self, from: data)
-                    
-                    // Update chapter if found
-                    if let chapterIndex = title.chapters.firstIndex(where: { $0.id == chapterId }) {
-                        title.chapters[chapterIndex].isDownloaded = isDownloaded
-                        if let fileSize = fileSize {
-                            title.chapters[chapterIndex].fileSize = fileSize
-                        }
-                        
-                        // Save updated title
-                        let titleData = try JSONEncoder().encode(title)
-                        try titleData.write(to: file)
-                        
-                        // Notify views to update
-                        NotificationCenter.default.post(name: .titleUpdated, object: nil)
-                        break
-                    }
-                } catch {
-                    print("DownloadManager: Error updating chapter status: \(error)")
-                }
-            }
-        } catch {
-            print("DownloadManager: Error accessing title files: \(error)")
+            updated = true
+            return true
+        }
+        if updated {
+            NotificationCenter.default.post(name: .titleUpdated, object: nil)
         }
     }
     
@@ -725,7 +720,8 @@ class DownloadManager: ObservableObject {
         let downloadState = DownloadState(
             queue: downloadQueue,
             completed: completedDownloads,
-            failed: failedDownloads
+            failed: failedDownloads,
+            paused: isPaused
         )
         
         do {
@@ -754,9 +750,19 @@ class DownloadManager: ObservableObject {
                 let data = try Data(contentsOf: stateFile)
                 let downloadState = try JSONDecoder().decode(DownloadState.self, from: data)
                 
-                downloadQueue = downloadState.queue
+                // A chapter that was downloading when the app closed starts over: nothing is
+                // downloading now, and only queued chapters are picked up
+                downloadQueue = downloadState.queue.map { task in
+                    guard task.status == .downloading else { return task }
+                    var restarted = task
+                    restarted.status = .queued
+                    restarted.progress = 0
+                    restarted.estimatedTimeRemaining = nil
+                    return restarted
+                }
                 completedDownloads = downloadState.completed
                 failedDownloads = downloadState.failed
+                isPaused = downloadState.paused ?? false
             }
         } catch {
             print("DownloadManager: Error loading download state: \(error)")

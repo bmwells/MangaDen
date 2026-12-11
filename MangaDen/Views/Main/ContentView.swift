@@ -56,10 +56,10 @@ struct ContentView: View {
                                 isSelected: selectedTab == index,
                                 isDarkMode: isDarkMode
                             ) {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    selectedTab = index
-                                    tabBarManager.isTabBarHidden = false
-                                }
+                                // No animation: a fading-out tab still takes taps, and a tap that lands on
+                                // a Library cover then opens a hidden title page, which hides this bar
+                                selectedTab = index
+                                tabBarManager.isTabBarHidden = false
                             }
                             
                             // Add divider except after last item
@@ -119,23 +119,62 @@ struct TabButton: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.system(size: 22, weight: isSelected ? .bold : .medium))
+                    .font(.title2.weight(isSelected ? .bold : .medium))
                     .frame(height: 24)
                     .offset(y: -7)
                 
                 Text(label)
-                    .font(.system(size: 12, weight: isSelected ? .bold : .medium))
+                    .font(.caption.weight(isSelected ? .bold : .medium))
                     .multilineTextAlignment(.center)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .offset(y: -7)
             }
-            .foregroundColor(isSelected ? .white : (isDarkMode ? .white.opacity(0.7) : .white.opacity(0.6)))
+            .foregroundStyle(isSelected ? .white : (isDarkMode ? .white.opacity(0.7) : .white.opacity(0.6)))
             .frame(maxWidth: .infinity)
             .frame(height: 69)
             .contentShape(Rectangle())
         }
         .buttonStyle(PlainButtonStyle())
+        // Follows the iOS text size, up to what still fits in the bar's fixed height
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+// MARK: - Shared help UI
+
+/// The help button shown in the top bar of each screen that has a help sheet
+struct HelpButton: View {
+    let action: () -> Void
+    @AppStorage("accentColor") private var accentColor: String = "systemBlue"
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "questionmark")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(Color.fromStorage(accentColor))
+        }
+        .accessibilityLabel("Help")
+    }
+}
+
+/// The title at the top of every help sheet
+struct HelpSheetTitle: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.title)
+            .bold()
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 20)
     }
 }
 

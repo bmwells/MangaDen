@@ -46,7 +46,7 @@ struct ChapterRowView: View {
                     if !isDownloaded && !isInQueue {
                         Image(systemName: "plus.circle.fill")
                             .font(.title)
-                            .foregroundColor(currentAccentColor)
+                            .foregroundStyle(currentAccentColor)
                     }
                 }
                 .buttonStyle(PlainButtonStyle())
@@ -57,7 +57,7 @@ struct ChapterRowView: View {
                 Button(action: onDelete) {
                     Image(systemName: "minus.circle.fill")
                         .font(.title)
-                        .foregroundColor(.red)
+                        .foregroundStyle(.red)
                 }
                 .buttonStyle(PlainButtonStyle())
             }
@@ -181,11 +181,11 @@ struct ChapterRowContent: View {
                         Text("\(chapter.formattedChapterNumber):  ")
                             .font(.subheadline)
                             .fontWeight(.medium)
-                            .foregroundColor(chapter.safeIsRead ? .gray : .primary)
+                            .foregroundStyle(chapter.safeIsRead ? .gray : .primary)
                         Text(title)
                             .font(.subheadline)
                             .fontWeight(.light)
-                            .foregroundColor(chapter.safeIsRead ? .gray : .primary)
+                            .foregroundStyle(chapter.safeIsRead ? .gray : .primary)
                     }
                 } else {
                     Text("Chapter \(chapter.formattedChapterNumber)")
@@ -193,7 +193,7 @@ struct ChapterRowContent: View {
                         .tracking(2.0)
                         .lineLimit(1)
                         .fontWeight(.medium)
-                        .foregroundColor(chapter.safeIsRead ? .gray : .primary)
+                        .foregroundStyle(chapter.safeIsRead ? .gray : .primary)
                 }
                 
                 // Upload date on second line - now using formatted date
@@ -205,16 +205,16 @@ struct ChapterRowContent: View {
                             Text("NEW")
                                 .font(.footnote)
                                 .fontWeight(.bold)
-                                .foregroundColor(.white)
+                                .foregroundStyle(.white)
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 2)
                                 .background(Color.red)
-                                .cornerRadius(4)
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
                         }
                         // Chapter upload date
                         Text(formattedDate)
                             .font(.caption2)
-                            .foregroundColor(.gray)
+                            .foregroundStyle(.gray)
                         
                         
                     }
@@ -228,7 +228,7 @@ struct ChapterRowContent: View {
             if chapter.safeIsBookmarked {
                 Image(systemName: "bookmark.fill")
                     .font(.title2)
-                    .foregroundColor(currentAccentColor)
+                    .foregroundStyle(currentAccentColor)
             }
             
             Spacer()
@@ -239,14 +239,14 @@ struct ChapterRowContent: View {
             } else if isDownloaded {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.title3)
-                    .foregroundColor(.green)
+                    .foregroundStyle(.green)
             }
                         
             // Only show chevron when not in download/manage mode
             if !showDownloadButton && !showManageMode {
                 Image(systemName: "chevron.right")
                     .font(.footnote)
-                    .foregroundColor(.gray)
+                    .foregroundStyle(.gray)
             }
         }
         .padding()

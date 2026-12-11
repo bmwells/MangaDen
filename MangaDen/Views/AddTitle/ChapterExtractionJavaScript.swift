@@ -889,4 +889,713 @@ class ChapterExtractionJavaScript {
         })();
         """
     }
+
+    // MARK: - MangaFire title page
+
+    /// Async function body for `WKWebView.callAsyncJavaScript` on a MangaFire title page.
+    ///
+    /// Reads the title metadata, switches the chapter list to English, then walks every page of the
+    /// paginated list and returns each English chapter number once (see the source choice below).
+    /// Progress is posted to the `mangaDenProgress` message handler as `{ page, chapters }`.
+    ///
+    /// Returns `{ metadata: {title, author, status, title_image, source_url}, chapters: [{key, url,
+    /// title, upload_date}], pages, filtered }` or `{ error }`.
+    static let mangaFireTitleScript = #"""
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const waitFor = async (fn, timeout = 15000, step = 150) => {
+            const start = Date.now();
+            while (Date.now() - start < timeout) {
+                const value = fn();
+                if (value) return value;
+                await sleep(step);
+            }
+            return null;
+        };
+        const text = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+        const absolute = href => { try { return new URL(href, location.origin).href; } catch (e) { return null; } };
+        // The site's menus react to pointer events; a bare .click() is ignored by some of them.
+        const press = el => {
+            const o = { bubbles: true, cancelable: true, view: window, button: 0 };
+            el.dispatchEvent(new PointerEvent('pointerdown', { ...o, pointerType: 'mouse' }));
+            el.dispatchEvent(new MouseEvent('mousedown', o));
+            el.dispatchEvent(new PointerEvent('pointerup', { ...o, pointerType: 'mouse' }));
+            el.dispatchEvent(new MouseEvent('mouseup', o));
+            el.dispatchEvent(new MouseEvent('click', o));
+        };
+        const report = (page, chapters) => {
+            try { window.webkit.messageHandlers.mangaDenProgress.postMessage({ page, chapters }); } catch (e) {}
+        };
+
+        // ---- Metadata ----
+        if (!(await waitFor(() => document.querySelector('h1.hero__title'), 30000))) {
+            return { error: 'This MangaFire page did not finish loading.' };
+        }
+        let sync = {};
+        try { sync = JSON.parse(document.getElementById('syncData')?.textContent || '{}'); } catch (e) {}
+
+        const badge = [...document.querySelectorAll('.hero__badges .badge')]
+            .map(b => text(b).toLowerCase())
+            .find(b => /releasing|ongoing|finished|completed|hiatus|discontinued|cancel/.test(b)) || '';
+        const status = /releasing|ongoing/.test(badge) ? 'releasing'
+            : /finished|completed/.test(badge) ? 'completed'
+            : /hiatus/.test(badge) ? 'hiatus'
+            : /discontinued|cancel/.test(badge) ? 'dropped'
+            : 'unknown';
+        const authors = [...new Set([...document.querySelectorAll('a[href*="/browse?authors="]')].map(text).filter(Boolean))];
+        const cover = [...document.querySelectorAll('img')]
+            .map(img => img.currentSrc || img.src)
+            .find(src => /\/images\/poster\//.test(src)) || '';
+        const metadata = {
+            title: text(document.querySelector('h1.hero__title')) || sync.name || document.title,
+            author: authors.join(', '),
+            status,
+            title_image: cover,
+            source_url: sync.manga_url || location.href.split(/[?#]/)[0]
+        };
+
+        // ---- Chapter list ----
+        const section = await waitFor(() => document.querySelector('section.chapters'), 20000);
+        if (!section || !(await waitFor(() => section.querySelector('div.chapter a.chapter__num'), 20000))) {
+            return { error: 'No chapters are listed on this MangaFire page.', metadata };
+        }
+
+        const rowsKey = () => [...section.querySelectorAll('div.chapter a.chapter__num')]
+            .map(a => a.getAttribute('href')).join('|');
+        const waitForNewRows = before => waitFor(() => {
+            const key = rowsKey();
+            return key && key !== before ? key : null;
+        }, 15000);
+
+        const chaptersTab = [...section.querySelectorAll('[role=tab]')].find(tab => text(tab) === 'Chapters');
+        if (chaptersTab && chaptersTab.getAttribute('aria-selected') === 'false') {
+            const before = rowsKey();
+            press(chaptersTab);
+            await waitForNewRows(before);
+        }
+
+        // Filter to English so fewer pages need walking. Rows are still checked by flag below.
+        const languageButton = () => section.querySelector('button[aria-label^="Language"]');
+        const isFilteredToEnglish = () => /:\s*(English|EN)\b/i.test(languageButton()?.getAttribute('aria-label') || '');
+        for (let attempt = 0; attempt < 3 && !isFilteredToEnglish() && languageButton(); attempt++) {
+            if (languageButton().getAttribute('aria-expanded') !== 'true') press(languageButton());
+            const english = await waitFor(
+                () => [...document.querySelectorAll('[role=listbox] [role=option]')].find(o => text(o) === 'English'),
+                3000
+            );
+            if (!english) continue;
+            const before = rowsKey();
+            press(english);
+            await waitForNewRows(before);
+        }
+
+        const isEnglish = row => /\/(gb|us)\.png/i.test(row.querySelector('img.flag')?.getAttribute('src') || '');
+        const pager = () => section.querySelector('nav.pagination');
+        const currentPage = () => parseInt(text(pager()?.querySelector('[aria-current="page"]')), 10) || 1;
+        // The "Next page" arrow disappears near the end, so prefer the numbered button after the current one.
+        const nextButton = () => {
+            const nav = pager();
+            if (!nav) return null;
+            const target = String(currentPage() + 1);
+            const numbered = [...nav.querySelectorAll('button')].find(b => text(b) === target);
+            if (numbered) return numbered;
+            const arrow = nav.querySelector('button[aria-label="Next page"]');
+            return arrow && !arrow.disabled && arrow.getAttribute('aria-disabled') !== 'true' ? arrow : null;
+        };
+
+        const byUrl = new Map();
+        let pages = 0;
+        for (let guard = 0; guard < 1000; guard++) {
+            pages++;
+            for (const row of section.querySelectorAll('div.chapter')) {
+                const link = row.querySelector('a.chapter__num');
+                if (!link || !isEnglish(row)) continue;
+                const label = text(link.querySelector('.chapter__label')) || text(link);
+                const match = label.match(/(\d+(?:\.\d+)?)/);
+                const url = absolute(link.getAttribute('href'));
+                if (!match || !url || byUrl.has(url)) continue;
+                byUrl.set(url, {
+                    number: parseFloat(match[1]),
+                    url,
+                    title: label,
+                    upload_date: text(row.querySelector('.chapter__time')),
+                    official: !!row.querySelector('.chapter__official')
+                });
+            }
+            report(pages, new Set([...byUrl.values()].map(c => c.number)).size);
+
+            const next = nextButton();
+            if (!next) break;
+            const before = rowsKey();
+            press(next);
+            if (!(await waitForNewRows(before))) break;
+        }
+
+        // Official releases and community uploads can number the same story differently (2.1, 2.2
+        // vs. 2), so don't interleave them: use the source with more chapters, and take the other
+        // source only for whole chapter numbers the first doesn't cover.
+        const uploads = [...byUrl.values()];
+        const official = uploads.filter(c => c.official);
+        const community = uploads.filter(c => !c.official);
+        const distinct = list => new Set(list.map(c => c.number)).size;
+        const [primary, secondary] = distinct(official) >= distinct(community) ? [official, community] : [community, official];
+        const byNumber = new Map();
+        for (const chapter of primary) {
+            if (!byNumber.has(chapter.number)) byNumber.set(chapter.number, chapter);
+        }
+        const covered = new Set(primary.map(c => Math.floor(c.number)));
+        for (const chapter of secondary) {
+            if (!covered.has(Math.floor(chapter.number)) && !byNumber.has(chapter.number)) {
+                byNumber.set(chapter.number, chapter);
+            }
+        }
+        const chapters = [...byNumber.values()]
+            .sort((a, b) => b.number - a.number)
+            .map(c => ({ key: String(c.number), url: c.url, title: c.title, upload_date: c.upload_date }));
+
+        return { metadata, chapters, pages, filtered: isFilteredToEnglish() };
+        """#
+
+    /// Reads a readcomicsonline.ru title: its metadata and every issue. The whole list is on one
+    /// page. Regular issues ("#154") keep their numbers; extras ("#Annual 5", "#1 Noir Edition")
+    /// are slotted just after the regular issue released on or before them (issue 81, then
+    /// "Annual 4" as 81.5) so they don't collide with regular issue numbers.
+    static let readComicsOnlineTitleScript = #"""
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const waitFor = async (fn, timeout = 15000, step = 150) => {
+        const start = Date.now();
+        while (Date.now() - start < timeout) {
+            const value = fn();
+            if (value) return value;
+            await sleep(step);
+        }
+        return null;
+    };
+    const text = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+    const isChallenge = () => /just a moment|security verification|attention required/i.test(document.title + ' ' + text(document.querySelector('h1, h2')));
+    const report = (page, chapters) => {
+        try { window.webkit.messageHandlers.mangaDenProgress.postMessage({ page, chapters }); } catch (e) {}
+    };
+
+    // Chapter rows link to /comic/<slug>/<chapter>
+    const slug = (location.pathname.match(/^\/comic\/([^/]+)/) || [])[1];
+    const chapterLinks = () => slug
+        ? [...document.querySelectorAll(`a[href*="/comic/${slug}/"]`)].filter(a => a.querySelector('.text-brand-400'))
+        : [];
+
+    // Cloudflare's automatic "Just a moment..." check usually clears itself within a few seconds and
+    // then reloads the page (ending this run; the app runs the script again), so keep waiting while
+    // it shows. Only a check still up after the wait needs the person to pass it in the browser.
+    const ready = await waitFor(() => document.querySelector('h1') && chapterLinks().length && !isChallenge(), 25000);
+    if (!ready && isChallenge()) {
+        return { error: 'readcomicsonline.ru is asking to verify you are human. Open the title in the Browser tab, complete the check, then try again.' };
+    }
+    if (!ready) return { error: 'No issues are listed on this readcomicsonline.ru page.' };
+
+    // Metadata
+    const h1 = document.querySelector('h1');
+    const label = name => [...document.querySelectorAll('dl span, dl dt')].find(el => text(el).replace(/:$/, '').toLowerCase() === name);
+    const valuesAfter = name => {
+        const el = label(name);
+        const box = el && (el.closest('dt, div') || el.parentElement);
+        return box ? [...box.querySelectorAll('a')].map(text).filter(Boolean) : [];
+    };
+    const badge = [...document.querySelectorAll('span')].map(text).find(t => /^(ongoing|completed|complete|finished|hiatus|cancelled|canceled|discontinued)$/i.test(t)) || '';
+    const status = /ongoing/i.test(badge) ? 'releasing' : /complete|finished/i.test(badge) ? 'completed'
+        : /hiatus/i.test(badge) ? 'hiatus' : /cancel|discontinued/i.test(badge) ? 'dropped' : 'unknown';
+    const cover = [...document.querySelectorAll('img')].map(img => img.currentSrc || img.src).find(src => /\/cover\//.test(src)) || '';
+    // Many titles have no Author row and credit their creators only in the description, e.g.
+    // "BATMAN LEGEND SCOTT SNYDER AND ICONIC ARTIST NICK DRAGOTTA ..." or "writer Nicole Andelfinger and
+    // artist Sonia Liao". Read names only right after a role word ("writer", "artist", "written by", ...)
+    // or just before "and artist", writers first.
+    const creditsFromDescription = desc => {
+        const tokens = (desc || '').match(/\p{L}[\p{L}\p{M}'’.\-]*|[^\s\p{L}]/gu) || [];
+        const lower = w => (w || '').toLowerCase().replace(/\.$/, '');
+        const isCap = w => /^\p{Lu}/u.test(w || '');
+        const isInitial = w => /^\p{Lu}\.$/u.test(w || '');
+        const WRITER = new Set(['writer', 'writers', 'scribe', 'novelist', 'author', 'legend', 'co-creator', 'creator', 'cartoonist']);
+        const ARTIST = new Set(['artist', 'artists', 'illustrator', 'penciler', 'penciller']);
+        const BY_WRITER = new Set(['written', 'story', 'words']);
+        const BY_ARTIST = new Set(['art', 'illustrated', 'drawn', 'pencils']);
+        const DESCRIPTOR = new Set(['superstar', 'blockbuster', 'iconic', 'breakout', 'acclaimed', 'critically', 'fan-favorite',
+            'fan', 'favorite', 'legendary', 'eisner', 'harvey', 'hugo', 'award-winning', 'award', 'winning', 'winner', 'nominated',
+            'bestselling', 'best-selling', 'rising', 'star', 'visionary', 'master', 'renowned', 'celebrated', 'beloved', 'veteran',
+            'incredible', 'amazing', 'talented', 'superstars', 'new', 'up-and-coming', 'co-writer', 'series', 'comics', 'legends']);
+        const NOT_NAME = new Set(['the', 'a', 'an', 'and', 'of', 'his', 'her', 'their', 'this', 'that', 'marvel', 'dc', 'image',
+            'comics', 'batman', 'superman', 'spider-man', 'x-men', 'who', 'is', 'in', 'on', 'for', 'with', 'from', 'to', 'by']);
+        const isRole = w => WRITER.has(lower(w)) || ARTIST.has(lower(w));
+        const tidy = (w, last) => {
+            if (last) w = w.replace(/['’][sS]$/, '');
+            if (last && !isInitial(w)) w = w.replace(/\.$/, '');
+            if (w === w.toUpperCase() && w.replace(/\./g, '').length > 1) w = w[0] + w.slice(1).toLowerCase();
+            return w.replace(/([-'’])(\p{L}\p{L})/gu, (_, s, c) => s + c[0].toUpperCase() + c[1]);
+        };
+        const nameFrom = words => {
+            if (words.length < 2) return '';
+            if (words.some(w => NOT_NAME.has(lower(w)) || DESCRIPTOR.has(lower(w)) || isRole(w))) return '';
+            return words.map((w, k) => tidy(w, k === words.length - 1)).join(' ');
+        };
+        // Up to two capitalized words (three when one is an initial) from i, after any praise words.
+        // Returns the name and the index after it.
+        const readForward = i => {
+            while (i < tokens.length && DESCRIPTOR.has(lower(tokens[i]))) i++;
+            const words = [];
+            for (; i < tokens.length && words.length < 3 && isCap(tokens[i]); i++) {
+                words.push(tokens[i]);
+                if (words.length === 2 && !words.some(isInitial)) { i++; break; }
+            }
+            // "written by PLANET HULK writer Greg Pak": a name right before a role word is a work's title
+            if (isRole(tokens[i]) || DESCRIPTOR.has(lower(tokens[i]))) return { name: '', end: i };
+            return { name: nameFrom(words), end: i };
+        };
+        // The same, reading backwards from i, skipping a "(Earlier Work)" aside
+        const readBackward = i => {
+            if (tokens[i] === ')') { while (i >= 0 && tokens[i] !== '(') i--; i--; }
+            const words = [];
+            for (; i >= 0 && words.length < 3 && isCap(tokens[i]) && !DESCRIPTOR.has(lower(tokens[i])) && !isRole(tokens[i]); i--) {
+                words.unshift(tokens[i]);
+                if (words.length === 2 && !words.some(isInitial)) break;
+            }
+            return nameFrom(words);
+        };
+        const writers = [], artists = [];
+        const add = (list, name) => { if (name && !writers.includes(name) && !artists.includes(name)) list.push(name); };
+        // A role word, then names joined by "and": "writers Gardner Fox and Dennis O'Neil"
+        const readList = (list, i) => {
+            let { name, end } = readForward(i);
+            while (name) {
+                add(list, name);
+                if (!['and', '&'].includes(lower(tokens[end]))) break;
+                ({ name, end } = readForward(end + 1));
+            }
+        };
+        tokens.forEach((tok, i) => {
+            const w = lower(tok), prev = lower(tokens[i - 1]);
+            if (WRITER.has(w) || (w === 'by' && BY_WRITER.has(prev))) readList(writers, i + 1);
+            else if (ARTIST.has(w) || (w === 'by' && BY_ARTIST.has(prev))) readList(artists, i + 1);
+            else if (w === 'and' || w === '&') {
+                let j = i + 1;
+                while (j < tokens.length && DESCRIPTOR.has(lower(tokens[j]))) j++;
+                if (ARTIST.has(lower(tokens[j]))) add(writers, readBackward(i - 1));
+            }
+        });
+        return [...writers, ...artists].slice(0, 4);
+    };
+    const description = text(document.querySelector('p.text-sm.leading-relaxed'))
+        || (document.querySelector('meta[name="description"]') || {}).content || '';
+    const metadata = {
+        title: text(h1) || document.title.replace(/\s+[—-]\s+Read Comics Online$/i, ''),
+        // The Author row when the title has one, else the creators named in the description
+        author: (valuesAfter('author').length ? valuesAfter('author') : creditsFromDescription(description)).join(', '),
+        status,
+        title_image: cover,
+        source_url: location.origin + '/comic/' + slug
+    };
+
+    // Dates look like "31 May 2022"; store them as "May 31, 2022" so the app can parse them
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const parseDate = s => {
+        const m = (s || '').match(/(\d{1,2})\s+([A-Za-z]{3})[A-Za-z]*\s+(\d{4})/);
+        if (!m) return null;
+        const month = months.findIndex(x => x.toLowerCase() === m[2].toLowerCase());
+        return month < 0 ? null : { time: Date.UTC(+m[3], month, +m[1]), label: `${months[month]} ${+m[1]}, ${m[3]}` };
+    };
+
+    // Rows in the order the site lists them (newest first)
+    const rows = [];
+    const seen = new Set();
+    chapterLinks().forEach(a => {
+        const url = new URL(a.getAttribute('href'), location.origin).href.split(/[?#]/)[0];
+        if (seen.has(url)) return;
+        seen.add(url);
+        const name = text(a.querySelector('.text-brand-400')).replace(/^#\s*/, '').replace(/^[-–\s]+/, '');
+        const dateEl = [...a.querySelectorAll('span')].find(s => parseDate(text(s)));
+        rows.push({ url, name, date: dateEl ? parseDate(text(dateEl)) : null, number: null });
+    });
+    report(1, rows.length);
+
+    // The site lists issues newest first, with specials placed where it wants them read.
+    // Regular issues ("154", "63.") keep their number; every other row ("Annual 2025",
+    // "92.BEY", "1 Noir Edition", a repeated number) gets a decimal number between the
+    // regular issue listed just below it and the next regular number up, so sorting by
+    // number gives back the site's order.
+    const regularNumber = name => {
+        const m = name.match(/^(\d+(?:\.\d+)?)\.?$/);
+        return m ? parseFloat(m[1]) : null;
+    };
+    const used = new Set();
+    rows.forEach(row => {
+        const n = regularNumber(row.name);
+        row.number = n !== null && !used.has(n) ? n : null;
+        if (row.number !== null) used.add(row.number);
+    });
+    const regulars = [...used].sort((a, b) => a - b);
+    const round = x => Math.round(x * 10000) / 10000;
+
+    // Runs of unnumbered rows, each placed above the regular issue listed after the run
+    for (let i = 0; i < rows.length; ) {
+        if (rows[i].number !== null) { i++; continue; }
+        let j = i;
+        while (j < rows.length && rows[j].number === null) j++;
+        const run = rows.slice(i, j);          // top of the list first
+        let lo, hi;
+        if (j < rows.length) {
+            lo = rows[j].number;
+            hi = regulars.find(n => n > lo);
+            if (hi === undefined) hi = Math.floor(lo) + 1;
+        } else {
+            // At the very bottom: go below the regular issue listed just above
+            hi = i > 0 ? rows[i - 1].number : 1;
+            lo = [...regulars].reverse().find(n => n < hi);
+            if (lo === undefined) lo = Math.ceil(hi) - 1;
+        }
+        // Nicest numbers that fit: .5 for one row, else .1, .2 ... then .01, .02 ...
+        const k = run.length;
+        let picks = null;
+        if (k === 1 && round(lo + 0.5) < hi && !used.has(round(lo + 0.5))) picks = [round(lo + 0.5)];
+        for (let step = 0.1; !picks && step >= 0.0001; step /= 10) {
+            const free = [];
+            for (let x = round(lo + step); x < hi && free.length < k; x = round(x + step)) {
+                if (!used.has(x)) free.push(x);
+            }
+            if (free.length === k) picks = free;
+        }
+        if (picks) {
+            picks.reverse().forEach((n, idx) => { run[idx].number = n; used.add(n); });
+        }
+        i = j;
+    }
+
+    const chapters = rows.filter(r => r.number !== null)
+        .sort((a, b) => b.number - a.number)
+        .map(c => ({
+            key: String(c.number),
+            url: c.url,
+            title: /^\d/.test(c.name) ? `Issue #${c.name.replace(/\.$/, '')}` : c.name,
+            upload_date: c.date ? c.date.label : ''
+        }));
+
+    return { metadata, chapters, pages: 1, filtered: true };
+    """#
+
+    /// Weeb Central series pages show the newest few chapters; the full list comes from
+    /// `/series/<id>/full-chapter-list`, newest first, each row with an exact upload time.
+    static let weebCentralTitleScript = #"""
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const waitFor = async (fn, timeout = 15000, step = 150) => {
+        const start = Date.now();
+        while (Date.now() - start < timeout) {
+            const value = fn();
+            if (value) return value;
+            await sleep(step);
+        }
+        return null;
+    };
+    const text = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+    const report = (page, chapters) => {
+        try { window.webkit.messageHandlers.mangaDenProgress.postMessage({ page, chapters }); } catch (e) {}
+    };
+
+    // ---- Metadata ----
+    const seriesMatch = location.pathname.match(/^\/series\/([^/]+)(?:\/([^/]+))?/);
+    if (!seriesMatch) return { error: 'This is not a Weeb Central series page.' };
+    const seriesID = seriesMatch[1];
+    const h1 = await waitFor(() => document.querySelector('h1'), 20000);
+    if (!h1) return { error: 'This Weeb Central page did not finish loading.' };
+
+    // The details list: <li><strong>Author(s): </strong> <span><a>Name</a></span></li>
+    const detail = label => [...document.querySelectorAll('li')]
+        .find(li => new RegExp('^' + label, 'i').test(text(li.querySelector('strong'))));
+    const values = label => {
+        const li = detail(label);
+        if (!li) return [];
+        const links = [...li.querySelectorAll('a')].map(text).filter(Boolean);
+        return links.length ? links : [text(li).replace(/^[^:]*:\s*/, '')].filter(Boolean);
+    };
+    const statusText = (values('Status')[0] || '').toLowerCase();
+    const status = /ongoing|releasing/.test(statusText) ? 'releasing'
+        : /complete|finished/.test(statusText) ? 'completed'
+        : /hiatus/.test(statusText) ? 'hiatus'
+        : /cancel|drop|discontinued/.test(statusText) ? 'dropped'
+        : 'unknown';
+    const titleText = text(h1) || document.title.replace(/\s*\|\s*Weeb Central\s*$/i, '');
+    // The cover's <img> is a JPEG; its <source> twin is WebP
+    const coverImg = [...document.querySelectorAll('img')].find(img => /\/cover\//.test(img.getAttribute('src') || '')
+        && /cover$/i.test(img.alt || ''));
+    const cover = (coverImg && new URL(coverImg.getAttribute('src'), location.href).href)
+        || document.querySelector('meta[property="og:image"]')?.content || '';
+    const metadata = {
+        title: titleText,
+        author: values('Author').join(', '),
+        status,
+        title_image: cover,
+        source_url: location.origin + '/series/' + seriesID + (seriesMatch[2] ? '/' + seriesMatch[2] : '')
+    };
+
+    // ---- Chapter list ----
+    // The page shows the newest few; "Show All Chapters" loads the rest from /full-chapter-list
+    const chapterLinks = root => [...root.querySelectorAll('a[href*="/chapters/"]')];
+    let links = [];
+    try {
+        const response = await fetch(location.origin + '/series/' + seriesID + '/full-chapter-list',
+            { headers: { 'HX-Request': 'true' }, credentials: 'include' });
+        if (response.ok) {
+            links = chapterLinks(new DOMParser().parseFromString(await response.text(), 'text/html'));
+        }
+    } catch (e) {}
+    if (!links.length) {
+        // Fall back to the button the page itself uses
+        const button = [...document.querySelectorAll('button')].find(b => /show all chapters/i.test(text(b)));
+        if (button) {
+            const before = chapterLinks(document).length;
+            button.click();
+            await waitFor(() => chapterLinks(document).length > before, 15000);
+        }
+        links = chapterLinks(document);
+    }
+
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const dateLabel = iso => {
+        const d = new Date(iso || '');
+        return isNaN(d) ? '' : `${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+    };
+
+    // Rows in the order the site lists them (newest first)
+    const rows = [];
+    const seen = new Set();
+    for (const a of links) {
+        const url = new URL(a.getAttribute('href'), location.origin).href.split(/[?#]/)[0];
+        if (seen.has(url)) continue;
+        seen.add(url);
+        // The label is the first span inside the row's "grow" span; the rest is "Last Read" and badges
+        const name = text(a.querySelector('span.grow > span')) || text(a).replace(/\s*Last Read.*$/i, '');
+        const time = a.querySelector('time');
+        rows.push({ url, name, date: dateLabel(time && (time.getAttribute('datetime') || text(time))), number: null });
+    }
+    report(1, rows.length);
+    if (!rows.length) return { error: 'No chapters are listed on this Weeb Central page.', metadata };
+
+    // "Chapter 52.5", "Episode 12", "Vol. 3 Chapter 20" keep their number. Rows without one
+    // ("Oneshot", "Special") and repeats of a number get a decimal between the chapter listed
+    // just below them and the next chapter number up, so sorting by number keeps the site's order.
+    const chapterNumber = name => {
+        const m = name.match(/(?:chapter|episode|ch\.?|ep\.?)\s*(\d+(?:\.\d+)?)/i) || name.match(/^(\d+(?:\.\d+)?)\b/);
+        return m ? parseFloat(m[1]) : null;
+    };
+    const used = new Set();
+    rows.forEach(row => {
+        const n = chapterNumber(row.name);
+        row.number = n !== null && !used.has(n) ? n : null;
+        if (row.number !== null) used.add(row.number);
+    });
+    const regulars = [...used].sort((a, b) => a - b);
+    const round = x => Math.round(x * 10000) / 10000;
+
+    for (let i = 0; i < rows.length; ) {
+        if (rows[i].number !== null) { i++; continue; }
+        let j = i;
+        while (j < rows.length && rows[j].number === null) j++;
+        const run = rows.slice(i, j);          // top of the list first
+        let lo, hi;
+        if (j < rows.length) {
+            lo = rows[j].number;
+            hi = regulars.find(n => n > lo);
+            if (hi === undefined) hi = Math.floor(lo) + 1;
+        } else {
+            // At the very bottom: go below the chapter listed just above
+            hi = i > 0 ? rows[i - 1].number : 1;
+            lo = [...regulars].reverse().find(n => n < hi);
+            if (lo === undefined) lo = Math.ceil(hi) - 1;
+        }
+        const k = run.length;
+        let picks = null;
+        if (k === 1 && round(lo + 0.5) < hi && !used.has(round(lo + 0.5))) picks = [round(lo + 0.5)];
+        for (let step = 0.1; !picks && step >= 0.0001; step /= 10) {
+            const free = [];
+            for (let x = round(lo + step); x < hi && free.length < k; x = round(x + step)) {
+                if (!used.has(x)) free.push(x);
+            }
+            if (free.length === k) picks = free;
+        }
+        if (picks) {
+            picks.reverse().forEach((n, idx) => { run[idx].number = n; used.add(n); });
+        }
+        i = j;
+    }
+
+    const chapters = rows.filter(r => r.number !== null)
+        .sort((a, b) => b.number - a.number)
+        .map(c => ({ key: String(c.number), url: c.url, title: c.name || `Chapter ${c.number}`, upload_date: c.date }));
+
+    return { metadata, chapters, pages: 1, filtered: true };
+"""#
+
+    /// batcave.biz title pages carry every issue in `window.__DATA__.chapters`, each with the
+    /// site's list position (`posi`) and a "day.month.year" date.
+    static let batCaveTitleScript = #"""
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const text = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+    const report = (page, chapters) => {
+        try { window.webkit.messageHandlers.mangaDenProgress.postMessage({ page, chapters }); } catch (e) {}
+    };
+
+    // The site may first pass the visit through its own check page (/_c?...), which forwards
+    // here by itself. The title's issue list is in window.__DATA__.
+    // window.__DATA__ = {...} in the page's HTML, read as one balanced JSON object
+    const readData = html => {
+        const at = html.search(/window\.__DATA__\s*=\s*\{/);
+        if (at < 0) return null;
+        const open = html.indexOf('{', at);
+        let depth = 0, inString = false, escaped = false;
+        for (let i = open; i < html.length; i++) {
+            const ch = html[i];
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (ch === '\\') escaped = true;
+                else if (ch === '"') inString = false;
+            } else if (ch === '"') inString = true;
+            else if (ch === '{') depth++;
+            else if (ch === '}' && --depth === 0) {
+                try { return JSON.parse(html.slice(open, i + 1)); } catch (e) { return null; }
+            }
+        }
+        return null;
+    };
+    let data = null;
+    for (let i = 0; i < 200; i++) {
+        if (window.__DATA__ && Array.isArray(window.__DATA__.chapters) && document.querySelector('h1')) {
+            data = window.__DATA__;
+            break;
+        }
+        await sleep(150);
+    }
+    if (!data) {
+        // Read the page's HTML directly as a fallback
+        try {
+            const html = await fetch(location.href.split('#')[0], { credentials: 'include' }).then(r => r.text());
+            data = readData(html);
+        } catch (e) {}
+    }
+    if (!data || !Array.isArray(data.chapters)) return { error: 'This batcave.biz page did not finish loading.' };
+
+    // ---- Metadata ----
+    // Details rows look like <li><div>Writer:</div> <a>Scott Snyder</a></li>
+    const detail = label => [...document.querySelectorAll('li')]
+        .find(li => new RegExp('^\\s*' + label + '\\s*:', 'i').test(text(li.querySelector('div')) || ''));
+    const values = label => {
+        const li = detail(label);
+        if (!li) return [];
+        const links = [...li.querySelectorAll('a')].map(text).filter(Boolean);
+        if (links.length) return links;
+        return text(li).replace(/^[^:]*:\s*/, '').split(/\s*,\s*/).filter(Boolean);
+    };
+    const statusText = (values('Release type')[0] || values('Status')[0] || '').toLowerCase();
+    const status = /ongoing|releasing/.test(statusText) ? 'releasing'
+        : /complete|finished|ended/.test(statusText) ? 'completed'
+        : /hiatus/.test(statusText) ? 'hiatus'
+        : /cancel|drop|discontinued/.test(statusText) ? 'dropped'
+        : 'unknown';
+    const seriesTitle = (data.title || text(document.querySelector('h1'))
+        || document.title.replace(/\s+Comics Online.*$/i, '')).trim();
+    const poster = document.querySelector('img[alt^="Poster"]');
+    const cover = (poster && new URL(poster.getAttribute('src'), location.href).href)
+        || document.querySelector('meta[property="og:image"]')?.content || '';
+    const authors = [];
+    for (const name of [...values('Writer'), ...values('Artist')]) {
+        if (!authors.includes(name)) authors.push(name);
+    }
+    const metadata = {
+        title: seriesTitle,
+        author: authors.slice(0, 4).join(', '),
+        status,
+        title_image: cover,
+        source_url: location.origin + location.pathname
+    };
+
+    // ---- Issues ----
+    // Dates look like "9.07.2026" (day.month.year)
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const dateLabel = s => {
+        const m = (s || '').match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+        return m && +m[2] >= 1 && +m[2] <= 12 ? `${months[+m[2] - 1]} ${+m[1]}, ${m[3]}` : '';
+    };
+    // Issue names repeat the series title: "Absolute Batman (2024-) #2", "… _Annual 12", "… Issue #881"
+    const issueName = title => {
+        let name = (title || '').trim();
+        if (seriesTitle && name.toLowerCase().startsWith(seriesTitle.toLowerCase())) name = name.slice(seriesTitle.length);
+        return name.replace(/^[\s_#:-]+/, '').trim();
+    };
+    const regularNumber = name => {
+        const m = name.match(/^(?:issue\s*)?#?\s*(\d+(?:\.\d+)?)\.?$/i);
+        return m ? parseFloat(m[1]) : null;
+    };
+
+    // Rows in the order the site lists them (newest first, by the site's own position)
+    const rows = [];
+    const seen = new Set();
+    const listed = [...data.chapters].sort((a, b) => (b.posi || 0) - (a.posi || 0));
+    for (const c of listed) {
+        if (!c || c.id == null) continue;
+        const url = location.origin + '/reader/' + (data.news_id || '') + '/' + c.id;
+        if (seen.has(url)) continue;
+        seen.add(url);
+        rows.push({ url, name: issueName(c.title_en || c.title), date: dateLabel(c.date), number: null });
+    }
+    report(1, rows.length);
+    if (!rows.length) return { error: 'No issues are listed on this batcave.biz page.', metadata };
+
+    // Regular issues keep their number. Every other row ("Annual 2025", "TPB …", a repeated
+    // number) gets a decimal between the issue listed just below it and the next issue number
+    // up, so sorting by number gives back the site's order.
+    const used = new Set();
+    rows.forEach(row => {
+        const n = regularNumber(row.name);
+        row.number = n !== null && !used.has(n) ? n : null;
+        if (row.number !== null) used.add(row.number);
+    });
+    const regulars = [...used].sort((a, b) => a - b);
+    const round = x => Math.round(x * 10000) / 10000;
+
+    for (let i = 0; i < rows.length; ) {
+        if (rows[i].number !== null) { i++; continue; }
+        let j = i;
+        while (j < rows.length && rows[j].number === null) j++;
+        const run = rows.slice(i, j);          // top of the list first
+        let lo, hi;
+        if (j < rows.length) {
+            lo = rows[j].number;
+            hi = regulars.find(n => n > lo);
+            if (hi === undefined) hi = Math.floor(lo) + 1;
+        } else {
+            // At the very bottom: go below the issue listed just above
+            hi = i > 0 ? rows[i - 1].number : 1;
+            lo = [...regulars].reverse().find(n => n < hi);
+            if (lo === undefined) lo = Math.ceil(hi) - 1;
+        }
+        const k = run.length;
+        let picks = null;
+        if (k === 1 && round(lo + 0.5) < hi && !used.has(round(lo + 0.5))) picks = [round(lo + 0.5)];
+        for (let step = 0.1; !picks && step >= 0.0001; step /= 10) {
+            const free = [];
+            for (let x = round(lo + step); x < hi && free.length < k; x = round(x + step)) {
+                if (!used.has(x)) free.push(x);
+            }
+            if (free.length === k) picks = free;
+        }
+        if (picks) {
+            picks.reverse().forEach((n, idx) => { run[idx].number = n; used.add(n); });
+        }
+        i = j;
+    }
+
+    const chapters = rows.filter(r => r.number !== null)
+        .sort((a, b) => b.number - a.number)
+        .map(c => ({
+            key: String(c.number),
+            url: c.url,
+            title: regularNumber(c.name) !== null ? `Issue #${c.name.replace(/^(?:issue\s*)?#?\s*/i, '').replace(/\.$/, '')}` : (c.name || `Issue ${c.number}`),
+            upload_date: c.date
+        }));
+
+    return { metadata, chapters, pages: 1, filtered: true };
+"""#
 }

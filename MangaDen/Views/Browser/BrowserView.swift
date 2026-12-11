@@ -29,9 +29,11 @@ struct BrowserView: View {
     @FocusState private var isURLFieldFocused: Bool
     @State private var isSwitchingToMobile = false
     @State private var jsonCheckTimer: Timer?
+    @State private var currentPageURL: URL?
 
     @StateObject private var webViewManager = BrowserViewManager()
-    @Environment(\.presentationMode) private var presentationMode
+    @ObservedObject private var siteImporter = SiteTitleImporter.shared
+    @Environment(\.dismiss) private var dismiss
     
     @AppStorage("defaultBrowserWebsite") private var defaultBrowserWebsite: String = "https://google.com"
     
@@ -45,18 +47,36 @@ struct BrowserView: View {
         UIDevice.current.userInterfaceIdiom == .phone
     }
 
+    // Title pages on sites with their own scraper (MangaFire, ReadComicsOnline) are added by
+    // that scraper, which reads the whole chapter list
+    private var isOnScrapedSite: Bool {
+        ScrapedSite(url: currentPageURL) != nil
+    }
+
+    private var isOnScrapedTitle: Bool {
+        ScrapedSite.isTitlePage(currentPageURL)
+    }
+
+    private var siteImportStatus: String? {
+        siteImporter.status(for: currentPageURL)
+    }
+
+    private var canAddTitle: Bool {
+        (isOnScrapedTitle || (!isOnScrapedSite && bothJSONsExist)) && !isAddingTitle && siteImportStatus == nil
+    }
+
     var body: some View {
-        NavigationView {
+        NavigationStack {
             VStack(spacing: 0) {
                 // MARK: X Button Row (iPhone only)
                 if isiPhone {
                     HStack {
                         Button(action: {
-                            presentationMode.wrappedValue.dismiss()
+                            dismiss()
                         }) {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 35))
-                                .foregroundColor(.gray)
+                                .foregroundStyle(.gray)
                         }
                         .padding(.top, 8)
                         .padding(.bottom, 12)
@@ -73,7 +93,7 @@ struct BrowserView: View {
                     }) {
                         Image(systemName: "arrow.left")
                             .font(.system(size: isiPad ? 30 : 20))
-                            .foregroundColor(canGoBack ? .blue : .gray)
+                            .foregroundStyle(canGoBack ? .blue : .gray)
                     }
                     .disabled(!canGoBack)
 
@@ -87,7 +107,7 @@ struct BrowserView: View {
                         } else {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: isiPad ? 30 : 20))
-                                .foregroundColor(.blue)
+                                .foregroundStyle(.blue)
                         }
                     }
 
@@ -97,7 +117,7 @@ struct BrowserView: View {
                     }) {
                         Image(systemName: "arrow.right")
                             .font(.system(size: isiPad ? 30 : 20))
-                            .foregroundColor(canGoForward ? .blue : .gray)
+                            .foregroundStyle(canGoForward ? .blue : .gray)
                     }
                     .disabled(!canGoForward)
 
@@ -129,7 +149,7 @@ struct BrowserView: View {
                     }) {
                         Image(systemName: "arrow.right.circle.fill")
                             .font(.system(size: isiPad ? 30 : 20))
-                            .foregroundColor(.blue)
+                            .foregroundStyle(.blue)
                     }
                 }
                 .padding(.horizontal)
@@ -140,8 +160,17 @@ struct BrowserView: View {
                 HStack {
                     Spacer()
                     // Add Title Button (Center)
-                    Button(action: addTitleToLibrary) {
-                        if isAddingTitle {
+                    Button(action: addTitle) {
+                        if let status = siteImportStatus {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                    .scaleEffect(0.8)
+                                Text(status)
+                                    .font(.system(size: isiPad ? 20 : 14))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        } else if isAddingTitle {
                             ProgressView()
                                 .scaleEffect(0.8)
                         } else {
@@ -149,12 +178,12 @@ struct BrowserView: View {
                                 .font(.system(size: isiPad ? 27 : 18))
                                 .padding(.horizontal, 20)
                                 .padding(.vertical, 6)
-                                .background(bothJSONsExist ? Color.green : Color.red)
-                                .foregroundColor(.white)
-                                .cornerRadius(8)
+                                .background(canAddTitle ? Color.green : Color.red)
+                                .foregroundStyle(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
                         }
                     }
-                    .disabled(!bothJSONsExist || isAddingTitle)
+                    .disabled(!canAddTitle)
                     
                     Spacer()
                     
@@ -165,23 +194,22 @@ struct BrowserView: View {
                             // Force a complete reload and re-scrape
                             webViewManager.reload()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                                findChapters()
-                                findMetadata()
+                                scrapeCurrentPage()
                             }
                         }) {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: isiPad ? 30 : 20))
-                                .foregroundColor(.blue)
+                                .foregroundStyle(.blue)
                         }
-                        
-                        // Chapter Range
-                        Text(chapterRange)
+
+                        // Chapter Range (these sites' full lists are only read when the title is added)
+                        Text(isOnScrapedTitle ? (ScrapedSite(url: currentPageURL) == .mangaFire ? "All EN" : "All") : chapterRange)
                             .font(.system(size: isiPad ? 25 : 16))
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.gray.opacity(0.1))
-                            .cornerRadius(3)
+                            .clipShape(RoundedRectangle(cornerRadius: 3))
                         
                         // JSON Viewer Button
                         Button(action: {
@@ -189,7 +217,7 @@ struct BrowserView: View {
                         }) {
                             Image(systemName: "list.bullet")
                                 .font(.system(size: isiPad ? 30 : 20))
-                                .foregroundColor(.blue)
+                                .foregroundStyle(.blue)
                         }
                     }
                     .padding(.trailing)
@@ -201,7 +229,7 @@ struct BrowserView: View {
                 if showError {
                     Text(errorMessage)
                         .font(.caption)
-                        .foregroundColor(.red)
+                        .foregroundStyle(.red)
                         .padding(.horizontal)
                         .padding(.vertical, 4)
                         .background(Color.red.opacity(0.1))
@@ -216,7 +244,6 @@ struct BrowserView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .edgesIgnoringSafeArea(.all)
         }
-        .navigationViewStyle(StackNavigationViewStyle())
         .onAppear {
             // Clear both JSON files when browser is opened
             clearJSONCache()
@@ -248,8 +275,11 @@ struct BrowserView: View {
                 canGoBack = info["canGoBack"] as? Bool ?? false
                 canGoForward = info["canGoForward"] as? Bool ?? false
                 
-                if let currentURL = info["currentURL"] as? URL, !isURLFieldFocused {
-                    urlString = currentURL.absoluteString
+                if let currentURL = info["currentURL"] as? URL {
+                    currentPageURL = currentURL
+                    if !isURLFieldFocused {
+                        urlString = currentURL.absoluteString
+                    }
                 }
                 
                 isLoading = info["isLoading"] as? Bool ?? false
@@ -273,8 +303,7 @@ struct BrowserView: View {
                 self.containsChapter = containsChapter
                 // If chapter is found, automatically search for chapter links and metadata
                 if containsChapter {
-                    findChapters()
-                    findMetadata()
+                    scrapeCurrentPage()
                 }
             }
         }
@@ -284,14 +313,20 @@ struct BrowserView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .titleAddedSuccess)) { notification in
-            if let title = notification.userInfo?["title"] as? String{
-                successMessage = "\(title) has been successfully added to your library!"
+            if let title = notification.userInfo?["title"] as? String {
+                if let count = notification.userInfo?["chapterCount"] as? Int {
+                    successMessage = "\(title) has been successfully added to your library with \(count) chapter\(count == 1 ? "" : "s")!"
+                } else {
+                    successMessage = "\(title) has been successfully added to your library!"
+                }
                 showSuccessAlert = true
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .titleAddFailed)) { notification in
+            addTitleError = notification.userInfo?["error"] as? String ?? "The title could not be added."
+        }
         .onReceive(NotificationCenter.default.publisher(for: .jsonViewerRefreshRequested)) { _ in
-            findChapters()
-            findMetadata()
+            scrapeCurrentPage()
         }
         .sheet(isPresented: $showJSONViewer) {
             JSONViewerView()
@@ -333,9 +368,6 @@ struct BrowserView: View {
             return
         }
         
-        // Set desktop user agent BEFORE loading the URL for scraping
-        WebViewUserAgentManager.setDesktopUserAgent(for: webViewManager.webView)
-        
         // Check if it's a valid URL
         if let url = URL(string: input), UIApplication.shared.canOpenURL(url) {
             webViewManager.loadURL(url)
@@ -356,6 +388,23 @@ struct BrowserView: View {
         isURLFieldFocused = false
     }
     
+    /// Runs the generic chapter and metadata scrapers on the current page. Sites with their own scraper are skipped:
+    /// their chapter lists are read in full when the title is added, and the generic scrapers rewrite
+    /// the page's viewport, which breaks MangaFire's layout.
+    private func scrapeCurrentPage() {
+        guard ScrapedSite(url: webViewManager.webView.url) == nil else { return }
+        findChapters()
+        findMetadata()
+    }
+
+    private func addTitle() {
+        if isOnScrapedTitle, let url = currentPageURL {
+            siteImporter.startImport(from: url)
+        } else {
+            addTitleToLibrary()
+        }
+    }
+
     private func findChapters() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             ChapterExtractionManager.findChapterLinks(in: self.webViewManager.webView) { chapterDict in
@@ -541,24 +590,11 @@ struct BrowserView: View {
         }
     }
     
-    private func downloadCoverImage(from urlString: String?) -> Data? {
-        guard let urlString = urlString, let url = URL(string: urlString) else {
-            return nil
-        }
-        
-        do {
-            let imageData = try Data(contentsOf: url)
-            return imageData
-        } catch {
-            print("Error downloading cover image: \(error)")
-            return nil
-        }
-    }
-    
     private func addTitleToLibrary() {
         isAddingTitle = true
         addTitleError = nil
-        
+        let currentURL = urlString
+
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let fileManager = FileManager.default
@@ -601,19 +637,7 @@ struct BrowserView: View {
                     }
                 } else if let chapterDict = jsonObject as? [String: [String: String]] {
                     // This is the original dictionary format
-                    chapters = chapterDict.compactMap { key, value -> Chapter? in
-                        guard let chapterNumber = Double(key),
-                              let url = value["url"] else {
-                            return nil
-                        }
-                        return Chapter(
-                            chapterNumber: chapterNumber,
-                            url: url,
-                            title: value["title"],
-                            uploadDate: value["upload_date"]
-                        )
-                    }
-                    .sorted { $0.chapterNumber > $1.chapterNumber } // Sort in descending order
+                    chapters = Title.chapters(from: chapterDict)
                 } else {
                     throw NSError(domain: "DataError", code: 4, userInfo: [NSLocalizedDescriptionKey: "Unknown chapters.json format"])
                 }
@@ -663,10 +687,7 @@ struct BrowserView: View {
                     _ = semaphore.wait(timeout: .now() + 5.0)
                 }
                 
-                // CAPTURE CURRENT URL
-                let currentURL = self.urlString
-                
-                // Create new title
+                // Create and save the new title
                 let newTitle = Title(
                     title: title,
                     author: author,
@@ -676,17 +697,8 @@ struct BrowserView: View {
                     metadata: metadata,
                     sourceURL: currentURL
                 )
-                
-                // Save title to documents directory
-                let titlesDirectory = documentsDirectory.appendingPathComponent("Titles")
-                if !fileManager.fileExists(atPath: titlesDirectory.path) {
-                    try fileManager.createDirectory(at: titlesDirectory, withIntermediateDirectories: true)
-                }
-                
-                let titleFile = titlesDirectory.appendingPathComponent("\(newTitle.id.uuidString).json")
-                let titleData = try JSONEncoder().encode(newTitle)
-                try titleData.write(to: titleFile)
-                
+                try newTitle.saveToLibrary()
+
                 // Notify LibraryView to refresh and show success
                 DispatchQueue.main.async {
                     NotificationCenter.default.post(name: .titleAdded, object: nil)
@@ -725,6 +737,8 @@ class BrowserViewManager: ObservableObject {
     }
     
     func loadURL(_ url: URL) {
+        // Desktop user agent before loading, for scraping (the real one on sites that need it)
+        WebViewUserAgentManager.setDesktopUserAgent(for: webView, url: url)
         webView.load(URLRequest(url: url))
     }
     
@@ -761,6 +775,8 @@ struct WebViewWrapper: UIViewRepresentable {
 // MARK: Coordinator with Chapter Detection
 class WebViewCoordinator: NSObject, WKNavigationDelegate {
     private var observers: [NSKeyValueObservation] = []
+    /// The last page reloaded to switch to the real user agent, so that switch happens once per page
+    private var lastUserAgentReload: URL?
 
     func attachObservers(to webView: WKWebView) {
         // Clear existing observers first
@@ -778,8 +794,13 @@ class WebViewCoordinator: NSObject, WKNavigationDelegate {
         let loadingObserver = webView.observe(\.isLoading, options: [.new]) { webView, _ in
             self.postNavigationUpdate(webView: webView)
         }
-        
-        observers.append(contentsOf: [backObserver, forwardObserver, loadingObserver])
+
+        // Single-page sites (like MangaFire) change the URL without a new page load
+        let urlObserver = webView.observe(\.url, options: [.new]) { webView, _ in
+            self.postNavigationUpdate(webView: webView)
+        }
+
+        observers.append(contentsOf: [backObserver, forwardObserver, loadingObserver, urlObserver])
     }
     
     deinit {
@@ -850,7 +871,19 @@ class WebViewCoordinator: NSObject, WKNavigationDelegate {
     
     // Optional: Handle navigation decisions to prevent some cancellations
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        // Allow all navigation by default
+        // A page that needs the real user agent (see WebViewUserAgentManager) is reloaded with it
+        // when a link or redirect leads there while a custom agent is set
+        // (Once cleared, customUserAgent reads back as "" rather than nil.)
+        if navigationAction.targetFrame?.isMainFrame == true,
+           !(webView.customUserAgent ?? "").isEmpty,
+           WebViewUserAgentManager.needsDefaultUserAgent(navigationAction.request.url),
+           navigationAction.request.url != lastUserAgentReload {
+            lastUserAgentReload = navigationAction.request.url
+            decisionHandler(.cancel)
+            webView.customUserAgent = nil
+            webView.load(navigationAction.request)
+            return
+        }
         decisionHandler(.allow)
     }
 }

@@ -17,10 +17,59 @@ class TitleRefreshManager {
         case success([Chapter])
         case failure(String)
     }
+    
+    /// Lets the caller cancel a refresh. Once cancelled, the refresh stops its web view, saves
+    /// nothing and never calls its completion.
+    final class Handle {
+        private(set) var isCancelled = false
+        /// The page being refreshed; cancelling stops it loading.
+        var webView: WKWebView?
+        fileprivate var task: Task<Void, Never>?
+        
+        init() {}
+        
+        func cancel() {
+            guard !isCancelled else { return }
+            isCancelled = true
+            task?.cancel()
+            if let webView {
+                webView.stopLoading()
+                TitleRefreshManager.activeWebViews.removeAll { $0 == webView }
+            }
+            webView = nil
+        }
+    }
 
     // Refresh Title
-    static func refreshTitle(in webView: WKWebView, for title: Title, completion: @escaping (RefreshResult) -> Void) {
+    static func refreshTitle(in webView: WKWebView, for title: Title, handle: Handle = Handle(), completion: @escaping (RefreshResult) -> Void) {
+        guard !handle.isCancelled else { return }
+        handle.webView = webView
         
+        // Drop the result of a refresh that was cancelled along the way
+        let completion: (RefreshResult) -> Void = { result in
+            if !handle.isCancelled { completion(result) }
+        }
+
+        // Sites with their own title scraper (MangaFire, ReadComicsOnline, Weeb Central, BatCave)
+        if ScrapedSite.isTitlePage(title.sourceURL), let sourceURL = title.sourceURL.flatMap(URL.init(string:)) {
+            webView.stopLoading()
+            handle.task = Task { @MainActor in
+                do {
+                    let scrape = try await SiteTitleImporter.scrapeTitle(at: sourceURL)
+                    guard !handle.isCancelled else { return }
+                    // readcomicsonline, Weeb Central and BatCave number specials by where the site lists them,
+                    // so a chapter's number can change; its link is what identifies it
+                    let byLink = [.readComicsOnline, .weebCentral, .batCave].contains(ScrapedSite(url: sourceURL))
+                    let newChapters = processNewChapters(scrape.chapters, for: title,
+                                                         matchByChapterNumber: !byLink, renumberByURL: byLink)
+                    completion(.success(newChapters))
+                } catch {
+                    completion(.failure(error.localizedDescription))
+                }
+            }
+            return
+        }
+
         // CRITICAL: Keep WebView alive by storing reference to prevent GPU process termination
         activeWebViews.append(webView)
         
@@ -44,9 +93,11 @@ class TitleRefreshManager {
                         
             // INCREASED WAIT TIME for cellular networks and ensure WebView stays active
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { // Increased to 5.0 seconds
+                guard !handle.isCancelled else { return cleanup() }
                 
                 // Add readiness check before extraction to ensure page is fully loaded
                 checkWebViewReadiness(in: webView) { isReady in
+                    guard !handle.isCancelled else { return cleanup() }
                     guard isReady else {
                         cleanup()
                         completion(.failure("Page failed to load properly"))
@@ -57,6 +108,7 @@ class TitleRefreshManager {
                     ChapterExtractionManager.findChapterLinksWithRetry(in: webView, retryCount: 3) { newChapterDict in
                         DispatchQueue.main.async {
                             cleanup() // Clean up after extraction is complete
+                            guard !handle.isCancelled else { return }
                             
                             if let newChapterDict = newChapterDict {
                                 let newChapters = processNewChapters(newChapterDict, for: title)
@@ -112,58 +164,62 @@ class TitleRefreshManager {
     
     // MARK: - Process New Chapters
     
-    private static func processNewChapters(_ newChapterDict: [String: [String: String]], for existingTitle: Title) -> [Chapter] {
+    /// Adds chapters the title doesn't have yet and saves it. A chapter is new when no existing chapter
+    /// has its URL, or, with `matchByChapterNumber`, its number. With `renumberByURL`, existing chapters
+    /// also take the number and name the site now gives their URL, keeping their id, so downloads,
+    /// bookmarks and read state stay with them.
+    private static func processNewChapters(_ newChapterDict: [String: [String: String]], for existingTitle: Title,
+                                           matchByChapterNumber: Bool = false, renumberByURL: Bool = false) -> [Chapter] {
         var newChapters: [Chapter] = []
-        
-        guard let documentsDirectory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            return []
-        }
-        
-        let titlesDirectory = documentsDirectory.appendingPathComponent("Titles")
-        let titleFile = titlesDirectory.appendingPathComponent("\(existingTitle.id.uuidString).json")
-        
-        // Convert new chapter dict to Chapter objects and filter out existing ones
-        for (chapterNumber, chapterData) in newChapterDict {
-            if let url = chapterData["url"],
-               let title = chapterData["title"] {
-                
-                // Check if this chapter already exists by URL
-                let existingChapter = existingTitle.chapters.first { $0.url == url }
-                
-                if existingChapter == nil {
-                    // This is a new chapter
-                    let newChapter = Chapter(
-                        chapterNumber: Double(chapterNumber) ?? 0.0,
+        var renumbered = 0
+
+        // Compare against the title as stored now, not the copy taken when the refresh started, so a
+        // chapter downloaded or read while the site was being scraped keeps that change
+        let stored = TitleStore.update(existingTitle.id) { title in
+            var existingChapters = title.chapters
+
+            for (chapterNumber, chapterData) in newChapterDict {
+                // Skip chapters without a usable number, URL or title
+                guard let number = Double(chapterKey: chapterNumber),
+                      let url = chapterData["url"], !url.isEmpty,
+                      let chapterTitle = chapterData["title"] else { continue }
+
+                // Check if this chapter already exists by URL (or number)
+                let existingIndex = existingChapters.firstIndex {
+                    $0.url == url || (matchByChapterNumber && $0.chapterNumber == number)
+                }
+
+                if let existingIndex, renumberByURL {
+                    let existing = existingChapters[existingIndex]
+                    if existing.chapterNumber != number || existing.title != chapterTitle {
+                        existingChapters[existingIndex] = existing.renumbered(number, title: chapterTitle)
+                        renumbered += 1
+                    }
+                } else if existingIndex == nil {
+                    newChapters.append(Chapter(
+                        chapterNumber: number,
                         url: url,
-                        title: title,
+                        title: chapterTitle,
                         uploadDate: chapterData["upload_date"],
                         isDownloaded: false,
                         isRead: false
-                    )
-                    newChapters.append(newChapter)
+                    ))
                 }
             }
+
+            guard !newChapters.isEmpty || renumbered > 0 else { return false }
+            // Newest first
+            title.chapters = (existingChapters + newChapters).sorted { $0.chapterNumber > $1.chapterNumber }
+            return true
         }
-                
-        // If we found new chapters, update the title file
-        if !newChapters.isEmpty {
-            do {
-                var updatedTitle = existingTitle
-                
-                // Combine existing chapters with new chapters
-                let allChapters = updatedTitle.chapters + newChapters
-                
-                // Sort all chapters by chapter number in descending order (newest first)
-                updatedTitle.chapters = allChapters.sorted { $0.chapterNumber > $1.chapterNumber }
-                
-                let titleData = try JSONEncoder().encode(updatedTitle)
-                try titleData.write(to: titleFile)
-                
-            } catch {
-                print("Error saving updated title: \(error)")
-            }
+
+        if stored == nil {
+            print("Refresh: \(existingTitle.title) is no longer in the library, nothing saved")
+            return []
         }
-        
+        if renumbered > 0 {
+            print("Refresh: renumbered \(renumbered) chapters of \(existingTitle.title) to match the site")
+        }
         return newChapters
     }
     

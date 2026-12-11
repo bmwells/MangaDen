@@ -46,7 +46,7 @@ struct TitleCoverImageSection: View {
             .resizable()
             .scaledToFit()
             .frame(height: 300)
-            .cornerRadius(12)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
             .shadow(radius: 5)
             .padding(.horizontal)
             .offset(y: min(0, scrollOffset * 0.5))
@@ -61,7 +61,7 @@ struct TitleCoverImageSection: View {
             .overlay(
                 Text(title.title.prefix(1))
                     .font(.system(size: 80))
-                    .foregroundColor(.white)
+                    .foregroundStyle(.white)
             )
     }
 }
@@ -86,7 +86,7 @@ struct TitleInfoSection: View {
             if !title.downloadedChapters.isEmpty {
                 Text("\(title.downloadedChapters.count) Chapter\(title.downloadedChapters.count == 1 ? "" : "s") Downloaded [\(title.formattedDownloadSize)]")
                     .font(.subheadline)
-                    .foregroundColor(currentAccentColor)
+                    .foregroundStyle(currentAccentColor)
                     .fontWeight(.medium)
                     .padding(.top, 4)
             }
@@ -99,7 +99,7 @@ struct TitleInfoSection: View {
             if !(editedAuthor.isEmpty ? title.author : editedAuthor).isEmpty {
                 Text("by \(editedAuthor.isEmpty ? title.author : editedAuthor)")
                     .font(.title3)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
             
             HStack {
@@ -165,13 +165,13 @@ struct ManageModeControls: View {
                         Spacer()
                         if manageMode == .uninstallDownloaded {
                             Image(systemName: "checkmark")
-                                .foregroundColor(.blue)
+                                .foregroundStyle(.blue)
                         }
                     }
-                    .foregroundColor(manageMode == .uninstallDownloaded ? .blue : .primary)
+                    .foregroundStyle(manageMode == .uninstallDownloaded ? .blue : .primary)
                     .padding()
                     .background(Color.gray.opacity(0.1))
-                    .cornerRadius(10)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
                 
                 if manageMode == .uninstallDownloaded {
@@ -185,7 +185,7 @@ struct ManageModeControls: View {
                         }
                         .padding()
                         .background(Color.red.opacity(0.1))
-                        .cornerRadius(10)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
                     }
                 }
             }
@@ -201,13 +201,13 @@ struct ManageModeControls: View {
                     Spacer()
                     if manageMode == .hideFromList {
                         Image(systemName: "checkmark")
-                            .foregroundColor(.blue)
+                            .foregroundStyle(.blue)
                     }
                 }
-                .foregroundColor(manageMode == .hideFromList ? .blue : .primary)
+                .foregroundStyle(manageMode == .hideFromList ? .blue : .primary)
                 .padding()
                 .background(Color.gray.opacity(0.1))
-                .cornerRadius(10)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
             }
             
             Button(action: {
@@ -221,10 +221,10 @@ struct ManageModeControls: View {
                     Text("Done")
                     Spacer()
                 }
-                .foregroundColor(.green)
+                .foregroundStyle(.green)
                 .padding()
                 .background(Color.green.opacity(0.1))
-                .cornerRadius(10)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
             }
         }
         .padding(.horizontal)
@@ -262,11 +262,11 @@ struct ReadingDirectionSelector: View {
                             .font(.system(size: readingDirection == .rightToLeft ? 18 : 12))
                     }
                     .fontWeight(.semibold)
-                    .foregroundColor(readingDirection == .rightToLeft ? .white : currentAccentColor)
+                    .foregroundStyle(readingDirection == .rightToLeft ? .white : currentAccentColor)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     .background(readingDirection == .rightToLeft ? currentAccentColor : currentAccentColor.opacity(0.1))
-                    .cornerRadius(8)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
                             .stroke(currentAccentColor, lineWidth: 2)
@@ -287,11 +287,11 @@ struct ReadingDirectionSelector: View {
                             .font(.system(size: readingDirection == .leftToRight ? 18 : 12))
                     }
                     .fontWeight(.semibold)
-                    .foregroundColor(readingDirection == .leftToRight ? .white : currentAccentColor)
+                    .foregroundStyle(readingDirection == .leftToRight ? .white : currentAccentColor)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     .background(readingDirection == .leftToRight ? currentAccentColor : currentAccentColor.opacity(0.1))
-                    .cornerRadius(8)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
                             .stroke(currentAccentColor, lineWidth: 2)
@@ -299,7 +299,7 @@ struct ReadingDirectionSelector: View {
                 }
             }
             .background(currentAccentColor.opacity(0.05))
-            .cornerRadius(8)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
         }
         .padding(.top, 4)
         .padding(.bottom, 16)
@@ -319,7 +319,7 @@ struct ChaptersListSection: View {
         VStack(alignment: .leading, spacing: 8) {
             if displayChapters.isEmpty {
                 Text("No chapters available")
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .padding()
             } else {
                 LazyVStack(spacing: 0) {
@@ -387,18 +387,18 @@ struct EditTitleView: View {
             .resizable()
             .scaledToFit()
             .frame(width: 150, height: 200)
-            .cornerRadius(8)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
     }
     
     private var placeholderCoverImage: some View {
         Rectangle()
             .fill(Color.gray.opacity(0.3))
             .frame(width: 150, height: 200)
-            .cornerRadius(8)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(
                 Image(systemName: "photo")
                     .font(.largeTitle)
-                    .foregroundColor(.gray)
+                    .foregroundStyle(.gray)
             )
     }
     
@@ -411,7 +411,7 @@ struct EditTitleView: View {
                         Spacer()
                         Text(urlString)
                             .font(.footnote)
-                            .foregroundColor(.blue)
+                            .foregroundStyle(.blue)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer()
@@ -422,7 +422,7 @@ struct EditTitleView: View {
                     Spacer()
                     Text("No URL available")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .italic()
                     Spacer()
                 }
@@ -451,11 +451,11 @@ struct EditTitleView: View {
             Text(displayName)
                 .font(.subheadline)
                 .fontWeight(.semibold)
-                .foregroundColor(editedStatus == value ? .white : color)
+                .foregroundStyle(editedStatus == value ? .white : color)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
                 .background( Group { if editedStatus == value { color } else { color.opacity(0.1) } } )
-                .cornerRadius(8) // Add corner radius to the background
+                .clipShape(RoundedRectangle(cornerRadius: 8)) // Add corner radius to the background
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
                         .stroke(color, lineWidth: editedStatus == value ? 0 : 2) // Hide stroke when selected
@@ -496,7 +496,7 @@ struct EditTitleView: View {
                         if !editedTitle.isEmpty && isTitleFocused {
                             Button(action: { editedTitle = "" }) {
                                 Image(systemName: "xmark.circle.fill")
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                             }
                             .buttonStyle(PlainButtonStyle())
                         }
@@ -508,7 +508,7 @@ struct EditTitleView: View {
                         if !editedAuthor.isEmpty && isAuthorFocused {
                             Button(action: { editedAuthor = "" }) {
                                 Image(systemName: "xmark.circle.fill")
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                             }
                             .buttonStyle(PlainButtonStyle())
                         }
@@ -639,7 +639,7 @@ struct OptionsMenu: View {
             }
         } label: {
             Image(systemName: "ellipsis.circle")
-                .font(.system(size: 20))
+                .font(.title3)
         }
         .sheet(isPresented: $showHelp) {
             TitleHelpView()
@@ -677,7 +677,7 @@ struct OptionsMenu: View {
 // MARK: - Title Help View
 struct TitleHelpView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.dismiss) private var dismiss
     
     // Check if device is iPhone
     private var isiPhone: Bool {
@@ -685,30 +685,26 @@ struct TitleHelpView: View {
     }
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     // Title Guide
-                    Text("Title Guide")
-                        .font(.title)
-                        .bold()
-                        .foregroundColor(.primary)
-                        .padding(.bottom, 20)
+                    HelpSheetTitle("Title Guide")
                     
                     Text("**Refresh Title**")
                         .font(.title3)
                         .italic()
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .center)
                     Text("Checks for new chapters.")
                         .frame(maxWidth: .infinity, alignment: .center)
-                        .font(.system(size: 20))
-                        .foregroundColor(.primary)
+                        .font(.title3)
+                        .foregroundStyle(.primary)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -716,18 +712,18 @@ struct TitleHelpView: View {
                     Text("**Manage Title**")
                         .font(.title3)
                         .italic()
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .center)
                     Text("Modify the title, author, status, or cover image.")
                         .frame(maxWidth: .infinity, alignment: .center)
                         .multilineTextAlignment(.center)
-                        .font(.system(size: 18))
-                        .foregroundColor(.primary)
+                        .font(.body)
+                        .foregroundStyle(.primary)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -735,18 +731,18 @@ struct TitleHelpView: View {
                     Text("**Download Chapters**")
                         .font(.title3)
                         .italic()
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .center)
                     Text("Download multiple chapters for offline reading.")
                         .frame(maxWidth: .infinity, alignment: .center)
                         .multilineTextAlignment(.center)
-                        .font(.system(size: 18))
-                        .foregroundColor(.primary)
+                        .font(.body)
+                        .foregroundStyle(.primary)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -754,18 +750,18 @@ struct TitleHelpView: View {
                     Text("**Manage Chapters**")
                         .font(.title3)
                         .italic()
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .center)
                     Text("Uninstall downloaded chapters or hide chapters from the list.")
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
-                        .font(.system(size: 18))
-                        .foregroundColor(.primary)
+                        .font(.body)
+                        .foregroundStyle(.primary)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -773,18 +769,18 @@ struct TitleHelpView: View {
                     Text("**Pin Title**")
                         .font(.title3)
                         .italic()
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .center)
                     Text("Pins this title to the top of the library.")
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
-                        .font(.system(size: 18))
-                        .foregroundColor(.primary)
+                        .font(.body)
+                        .foregroundStyle(.primary)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -792,18 +788,18 @@ struct TitleHelpView: View {
                     Text("**Archive Title**")
                         .font(.title3)
                         .italic()
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .center)
                     Text("Moves the title from the Reading section to the Archive section.")
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
-                        .font(.system(size: 18))
-                        .foregroundColor(.primary)
+                        .font(.body)
+                        .foregroundStyle(.primary)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -811,18 +807,18 @@ struct TitleHelpView: View {
                     Text("**Delete Title**")
                         .font(.title3)
                         .italic()
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .center)
                     Text("Permanently removes the title from your library.")
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity, alignment: .center)
-                        .font(.system(size: 18))
-                        .foregroundColor(.primary)
+                        .font(.body)
+                        .foregroundStyle(.primary)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -832,21 +828,21 @@ struct TitleHelpView: View {
                     Text("Reader Guide")
                         .font(.title)
                         .bold()
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                         .padding(.bottom, 20)
                     
 
                     Text("To navigate through a chapter simply swipe on the screen or click on the edges of the screen to change the page. Tap the center once to either hide or reveal the top and bottom UI.")
                         .frame(maxWidth: .infinity, alignment: .center)
                         .multilineTextAlignment(.center)
-                        .font(.system(size: 20))
-                        .foregroundColor(.primary)
+                        .font(.title3)
+                        .foregroundStyle(.primary)
                         .padding(.top, 4)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -854,25 +850,25 @@ struct TitleHelpView: View {
                     HStack(spacing: 8) {
                         Text("**Zoom Button**")
                             .font(.title3)
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
                             .italic()
                         Image(systemName: "plus.magnifyingglass")
                             .font(.title3)
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
                     }
                     .frame(maxWidth: .infinity, alignment: .center)
 
                     Text("Enables zoom gestures for current page. Pinch page with two fingers to zoom in or out. Drag with one finger to move around image. To exit zoom mode simply double tap the image.")
                         .frame(maxWidth: .infinity, alignment: .center)
                         .multilineTextAlignment(.center)
-                        .font(.system(size: 20))
-                        .foregroundColor(.primary)
+                        .font(.title3)
+                        .foregroundStyle(.primary)
                         .padding(.top, 4)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -881,24 +877,24 @@ struct TitleHelpView: View {
                         Text("**Download Image Button**")
                             .font(.title3)
                             .italic()
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
                         Image(systemName: "square.and.arrow.down")
                             .font(.title3)
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
                     }
                     .frame(maxWidth: .infinity, alignment: .center)
 
                     Text("Download current panel image to camera roll.")
                         .frame(maxWidth: .infinity, alignment: .center)
                         .multilineTextAlignment(.center)
-                        .font(.system(size: 20))
+                        .font(.title3)
                         .padding(.top, 4)
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -906,15 +902,15 @@ struct TitleHelpView: View {
                     // Tip
                     Text("Tips:")
                         .padding(-4)
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                         .font(.title3)
                         .bold()
                         .underline()
                         .tracking(1.5)
                     Text("• Clean up bad chapter links by hiding them within the 'Manage Chapters' option")
-                        .font(.system(size: 18))
+                        .font(.body)
                         .tracking(1.0)
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                 }
                 .padding()
                 .frame(maxWidth: .infinity)
@@ -927,11 +923,11 @@ struct TitleHelpView: View {
                 if isiPhone {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button(action: {
-                            presentationMode.wrappedValue.dismiss()
+                            dismiss()
                         }) {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.title2)
-                                .foregroundColor(.gray)
+                                .foregroundStyle(.gray)
                         }
                     }
                 }
@@ -953,8 +949,8 @@ struct StatusBadge: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(statusColor)
-            .foregroundColor(.white)
-            .cornerRadius(12)
+            .foregroundStyle(.white)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
             
     }
     
@@ -1017,7 +1013,7 @@ extension View {
             }
     }
     
-    func refreshOverlay(isRefreshing: Bool) -> some View {
+    func refreshOverlay(isRefreshing: Bool, onCancel: @escaping () -> Void) -> some View {
         self.overlay {
             if isRefreshing {
                 Color.black.opacity(0.3)
@@ -1032,7 +1028,17 @@ extension View {
                     Text("Refreshing...")
                         .font(.headline)
                         .fontWeight(.medium)
-                        .foregroundColor(.white)
+                        .foregroundStyle(.white)
+                    
+                    Button(role: .cancel, action: onCancel) {
+                        Text("Cancel Refresh")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(Color.white.opacity(0.2)))
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(30)
                 .background(

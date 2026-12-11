@@ -19,6 +19,7 @@ struct LibraryView: View {
     @State private var isSearching: Bool = false
     @State private var isLoading: Bool = true
     @State private var isLandscape: Bool = false
+    @State private var titlePendingDelete: Title?
     @AppStorage("accentColor") private var accentColor: String = "systemBlue"
         
     // Get current accent color
@@ -119,13 +120,14 @@ struct LibraryView: View {
                         Button(action: { showAddManga = true }) {
                             Image(systemName: "plus")
                                 .font(.system(size: 28, weight: .medium))
-                                .foregroundColor(currentAccentColor)
+                                .foregroundStyle(currentAccentColor)
                                 .padding(8)
                                 .offset(
                                     x: UIDevice.current.userInterfaceIdiom == .pad ? 10 : 0,
                                     y: UIDevice.current.userInterfaceIdiom == .pad ? 0 : -10
                                 )
                         }
+                        .accessibilityLabel("Add Title")
                         .sheet(isPresented: $showAddManga) { AddTitleView() }
                         
                         Spacer()
@@ -137,11 +139,13 @@ struct LibraryView: View {
                                     selectedTab = tab
                                 }) {
                                     Text(tab.rawValue)
-                                        .font(.system(size: 16, weight: .medium))
-                                        .foregroundColor(selectedTab == tab ? .white : currentAccentColor)
+                                        .font(.callout.weight(.medium))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.7)
+                                        .foregroundStyle(selectedTab == tab ? .white : currentAccentColor)
                                         .frame(width: 100, height: 36)
                                         .background(selectedTab == tab ? currentAccentColor : Color.clear)
-                                        .cornerRadius(8)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
                                 }
                                 .buttonStyle(PlainButtonStyle())
                                 
@@ -152,7 +156,7 @@ struct LibraryView: View {
                             }
                         }
                         .background(currentAccentColor.opacity(0.1))
-                        .cornerRadius(10)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
                         .fixedSize()
                         .padding(.horizontal)
                         .offset(y: -10)
@@ -170,13 +174,14 @@ struct LibraryView: View {
                         }) {
                             Image(systemName: isSearching ? "xmark" : "magnifyingglass")
                                 .font(.system(size: 25, weight: .medium))
-                                .foregroundColor(currentAccentColor)
+                                .foregroundStyle(currentAccentColor)
                                 .padding(8)
                                 .offset(
                                     x: UIDevice.current.userInterfaceIdiom == .pad ? -10 : 0,
                                     y: UIDevice.current.userInterfaceIdiom == .pad ? 0 : -10
                                 )
                         }
+                        .accessibilityLabel(isSearching ? "Close Search" : "Search")
                     }
                     .padding(.horizontal)
                     .padding(.top, 8)
@@ -186,7 +191,7 @@ struct LibraryView: View {
                     if isSearching {
                         HStack {
                             Image(systemName: "magnifyingglass")
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                                 .padding(.leading, 8)
                             
                             TextField("Search your library...", text: $searchText)
@@ -200,13 +205,13 @@ struct LibraryView: View {
                                     searchText = ""
                                 }) {
                                     Image(systemName: "xmark.circle.fill")
-                                        .foregroundColor(.secondary)
+                                        .foregroundStyle(.secondary)
                                         .padding(.trailing, 8)
                                 }
                             }
                         }
                         .background(Color(.systemGray6))
-                        .cornerRadius(10)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
                         .padding(.horizontal)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                     }
@@ -224,17 +229,17 @@ struct LibraryView: View {
                             VStack(spacing: 20) {
                                 Image(systemName: emptyStateIcon)
                                     .font(.system(size: 60))
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                                 
                                 VStack(spacing: 8) {
                                     Text(emptyStateTitle)
                                         .font(.title2)
                                         .fontWeight(.semibold)
-                                        .foregroundColor(.primary)
+                                        .foregroundStyle(.primary)
                                     
                                     Text(emptyStateMessage)
                                         .font(.body)
-                                        .foregroundColor(.secondary)
+                                        .foregroundStyle(.secondary)
                                         .multilineTextAlignment(.center)
                                         .padding(.horizontal, 40)
                                 }
@@ -252,7 +257,7 @@ struct LibraryView: View {
                                                     .scaledToFill()
                                                     .frame(width: coverImageWidth,
                                                            height: coverImageHeight)
-                                                    .cornerRadius(12)
+                                                    .clipShape(RoundedRectangle(cornerRadius: 12))
                                                     .clipped()
                                                     .overlay(
                                                         RoundedRectangle(cornerRadius: 12)
@@ -264,12 +269,12 @@ struct LibraryView: View {
                                                         .fill(Color.accentColor.opacity(0.3))
                                                         .frame(width: coverImageWidth,
                                                                height: coverImageHeight)
-                                                        .cornerRadius(12)
+                                                        .clipShape(RoundedRectangle(cornerRadius: 12))
                                                     
                                                     VStack {
                                                         Text(title.title.prefix(1))
                                                             .font(.system(size: 40, weight: .bold))
-                                                            .foregroundColor(.accentColor)
+                                                            .foregroundStyle(Color.accentColor)
                                                     }
                                                 }
                                                 .overlay(
@@ -284,7 +289,7 @@ struct LibraryView: View {
                                                     .font(.custom("AndaleMono", size: 23))
                                                     .tracking(0.5) // Letter spacing
                                                     .fontWeight(.bold)
-                                                    .foregroundColor(.primary)
+                                                    .foregroundStyle(.primary)
                                                     .lineLimit(2)
                                                     .multilineTextAlignment(.center)
                                                     .fixedSize(horizontal: false, vertical: true)
@@ -294,6 +299,14 @@ struct LibraryView: View {
                                         }
                                     }
                                     .buttonStyle(PlainButtonStyle())
+                                    // Long-press delete works even if a title's page can't open
+                                    .contextMenu {
+                                        Button(role: .destructive) {
+                                            titlePendingDelete = title
+                                        } label: {
+                                            Label("Delete Title", systemImage: "trash")
+                                        }
+                                    }
                                 }
                                 .contentShape(Rectangle())
                             }
@@ -323,6 +336,25 @@ struct LibraryView: View {
             .onReceive(NotificationCenter.default.publisher(for: .titleDeleted)) { _ in
                 loadTitles()
             }
+            .alert(
+                "Delete \(titlePendingDelete?.title ?? "Title")?",
+                isPresented: Binding(get: { titlePendingDelete != nil }, set: { if !$0 { titlePendingDelete = nil } })
+            ) {
+                Button("Cancel", role: .cancel) { titlePendingDelete = nil }
+                Button("Delete", role: .destructive) {
+                    if let title = titlePendingDelete {
+                        do {
+                            try title.deleteFromLibrary()
+                        } catch {
+                            print("Error deleting title: \(error)")
+                        }
+                    }
+                    titlePendingDelete = nil
+                    NotificationCenter.default.post(name: .titleDeleted, object: nil)
+                }
+            } message: {
+                Text("This removes the title and its downloaded chapters from this device. This cannot be undone.")
+            }
             .onReceive(NotificationCenter.default.publisher(for: .titleUpdated)) { _ in
                 loadTitles()
             }
@@ -339,7 +371,6 @@ struct LibraryView: View {
                 loadTitles()
             }
         }
-        .navigationViewStyle(StackNavigationViewStyle())
     }
     
     // Empty state properties based on search and selected tab
@@ -409,8 +440,9 @@ struct LibraryView: View {
                         let title = try JSONDecoder().decode(Title.self, from: data)
                         loadedTitles.append(title)
                     } catch {
-                        print("Error loading title: \(error)")
-                        try? fileManager.removeItem(at: file)
+                        // Never delete it: the title, its chapter list and read state would be gone
+                        // for good. Skip it; it shows again once it can be read.
+                        print("Error loading title \(file.lastPathComponent), skipping it: \(error)")
                     }
                 }
                 

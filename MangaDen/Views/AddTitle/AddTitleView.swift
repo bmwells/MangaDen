@@ -17,7 +17,7 @@ struct AddTitleView: View {
     @State private var alertMessage = ""
     @State private var alertTitle = ""
     @AppStorage("accentColor") private var accentColor: String = "systemBlue"
-    @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.dismiss) private var dismiss
     
     // Get current accent color
     private var currentAccentColor: Color {
@@ -34,17 +34,19 @@ struct AddTitleView: View {
         }
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             VStack(spacing: 20) {
                 Text("Add Title to Library")
-                    .font(.system(size: 40))
+                    .font(.largeTitle)
+                    .bold()
+                    .multilineTextAlignment(.center)
                     .padding(.top, 30)
                 
                 Spacer()
 
                 ZStack {
-                    // Paste Manga field
-                    TextField("Paste Manga URL", text: $urlText)
+                    // Paste Title field
+                    TextField("Paste Title URL", text: $urlText)
                         .frame(maxWidth: .infinity)
                         .textFieldStyle(RoundedBorderTextFieldStyle())
                         .padding(.trailing, 40)
@@ -60,7 +62,7 @@ struct AddTitleView: View {
                             }
                         }) {
                             Image(systemName: "doc.on.clipboard")
-                                .foregroundColor(currentAccentColor)
+                                .foregroundStyle(currentAccentColor)
                                 .font(.title2)
                         }
                         .disabled(isLoading)
@@ -79,10 +81,10 @@ struct AddTitleView: View {
                     }
                     .font(.title)
                     .tracking(2.0)
-                    .foregroundColor(.white)
+                    .foregroundStyle(.white)
                     .frame(width: 120, height: 47)
                     .background(urlText.isEmpty ? Color.gray : Color.blue)
-                    .cornerRadius(8)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
                     .padding(.horizontal)
                     .disabled(urlText.isEmpty)
                 }
@@ -92,7 +94,7 @@ struct AddTitleView: View {
                 // OR divider
                 Text("OR")
                     .font(.title)
-                    .foregroundColor(.primary)
+                    .foregroundStyle(.primary)
                     .tracking(3.0)
                 
                 Spacer()
@@ -106,41 +108,32 @@ struct AddTitleView: View {
                         .frame(maxWidth: .infinity)
                         .padding()
                         .background(currentAccentColor)
-                        .foregroundColor(.white)
-                        .cornerRadius(10)
+                        .foregroundStyle(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
                         .padding(.horizontal)
                 }
                 .disabled(isLoading)
                 
                 Spacer()
 
-                // Help Button
-                Button(action: {
-                    showHelp = true
-                }) {
-                    Image(systemName: "questionmark")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 24, height: 24)
-                            .foregroundColor(currentAccentColor)
-                            .padding(20)
-                            .background(Circle().fill(Color.gray.opacity(0.2)))
-                }
-                .disabled(isLoading)
-
-                Spacer()
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                // Help button in the top bar, like Downloads and Settings (the close button has the right side)
+                ToolbarItem(placement: .navigationBarLeading) {
+                    HelpButton { showHelp = true }
+                        .disabled(isLoading)
+                }
+
                 // Add X button only on iPhone
                 if isiPhone {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button(action: {
-                            presentationMode.wrappedValue.dismiss()
+                            dismiss()
                         }) {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.title2)
-                                .foregroundColor(.gray)
+                                .foregroundStyle(.gray)
                         }
                     }
                 }
@@ -157,12 +150,11 @@ struct AddTitleView: View {
         }
         // Help sheet
         .sheet(isPresented: $showHelp) {
-            if isiPad {
-                AddTitleHelpView()
-                    .presentationSizing(.page)
-            } else {
-                AddTitleHelpView()
-            }
+            // Opens on top of the Add Title sheet, so on iPad let it grow
+            // to the same height as the other help screens instead of
+            // being capped at this sheet's height
+            AddTitleHelpView()
+                .presentationSizing(.form.fitted(horizontal: false, vertical: true))
         }
         .alert(alertTitle, isPresented: $showAlert) {
             Button("OK", role: .cancel) { }
@@ -196,19 +188,32 @@ struct AddTitleView: View {
     
     @MainActor
     private func processTitleFromURL(_ url: URL) async {
+        defer { isLoading = false }
+
+        // Title or chapter links on sites with their own scraper: read the whole chapter list
+        if ScrapedSite.titleURL(for: url) != nil {
+            do {
+                let title = try await SiteTitleImporter.shared.importTitle(from: url)
+                showAlert(title: "Success", message: "Title '\(title.title)' added to library with \(title.chapters.count) chapters")
+            } catch {
+                showAlert(title: "Error", message: error.localizedDescription)
+            }
+            return
+        }
+
         do {
             // Use WebViewManager to handle the web view
             let webViewManager = WebViewManager()
-            
+
             // Set up a navigation delegate to wait for page load
-            let navigationDelegate = TitleExtractionNavigationDelegate()
+            let navigationDelegate = PageLoadWaiter()
             webViewManager.navigationDelegate = navigationDelegate
-            
+
             // Load the URL and wait for completion
             webViewManager.loadChapter(url: url)
-            
+
             // Wait for page to load
-            try await navigationDelegate.waitForLoad()
+            try await navigationDelegate.wait(timeout: 45)
             
             guard let webView = webViewManager.webView else {
                 throw NSError(domain: "TitleExtraction", code: 1, userInfo: [NSLocalizedDescriptionKey: "WebView failed to load"])
@@ -235,17 +240,16 @@ struct AddTitleView: View {
             let title = createTitle(from: metadata, chapters: chapters, url: url.absoluteString, coverImageData: coverImageData)
             
             // Save to library
-            await saveTitleToLibrary(title)
-            
+            try title.saveToLibrary()
+            NotificationCenter.default.post(name: .titleAdded, object: nil)
+
             // Show success message
             showAlert(title: "Success", message: "Title '\(title.title)' added to library with \(title.chapters.count) chapters")
-            
+
         } catch {
             print("Error processing URL: \(error)")
             showAlert(title: "Error", message: "Failed to process URL: \(error.localizedDescription)")
         }
-        
-        isLoading = false
     }
 
     // MARK: - Cover Image Extraction
@@ -287,63 +291,15 @@ struct AddTitleView: View {
         let author = metadata["author"] as? String ?? "Unknown Author"
         let status = metadata["status"] as? String ?? "releasing"
         
-        // Convert chapter dictionary to Chapter objects
-        let chapterObjects = chapters.map { chapterNumber, chapterData in
-            Chapter(
-                chapterNumber: Double(chapterNumber) ?? 0.0,
-                url: chapterData["url"] ?? "",
-                title: chapterData["title"] ?? "Chapter \(chapterNumber)",
-                uploadDate: chapterData["upload_date"],
-                isDownloaded: false,
-                isRead: false
-            )
-        }.sorted { $0.chapterNumber > $1.chapterNumber } // Sort descending (newest first)
-        
         return Title(
-            id: UUID(),
             title: titleName,
             author: author,
             status: status,
-            coverImageData: coverImageData, // Use the downloaded cover image data
-            chapters: chapterObjects,
+            coverImageData: coverImageData,
+            chapters: Title.chapters(from: chapters), // newest first
             metadata: metadata,
-            isDownloaded: false,
-            isArchived: false,
             sourceURL: url
         )
-    }
-    
-    private func saveTitleToLibrary(_ title: Title) async {
-        // Get documents directory
-        guard let documentsDirectory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            return
-        }
-        
-        let titlesDirectory = documentsDirectory.appendingPathComponent("Titles")
-        
-        // Create Titles directory if it doesn't exist
-        do {
-            try FileManager.default.createDirectory(at: titlesDirectory, withIntermediateDirectories: true)
-        } catch {
-            print("Error creating Titles directory: \(error)")
-            return
-        }
-        
-        // Save title as JSON
-        let titleFile = titlesDirectory.appendingPathComponent("\(title.id.uuidString).json")
-        
-        do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = .prettyPrinted
-            let titleData = try encoder.encode(title)
-            try titleData.write(to: titleFile)
-            
-            // Post notification to refresh library
-            NotificationCenter.default.post(name: .titleAdded, object: nil)
-            
-        } catch {
-            print("Error saving title: \(error)")
-        }
     }
     
     private func showAlert(title: String, message: String) {
@@ -362,35 +318,10 @@ struct CustomSheetSizing: PresentationSizing {
 
 // MARK: - Navigation Delegate for Title Extraction
 
-private class TitleExtractionNavigationDelegate: NSObject, WKNavigationDelegate {
-    private var continuation: CheckedContinuation<Void, Error>?
-    
-    func waitForLoad() async throws {
-        try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
-        }
-    }
-    
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        continuation?.resume()
-        continuation = nil
-    }
-    
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        continuation?.resume(throwing: error)
-        continuation = nil
-    }
-    
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        continuation?.resume(throwing: error)
-        continuation = nil
-    }
-}
-
 // MARK: - Help View
 struct AddTitleHelpView: View {
     @State private var showCopiedAlert = false
-    @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.dismiss) private var dismiss
     
     // Check if device is iPad
     private var isiPad: Bool {
@@ -403,46 +334,42 @@ struct AddTitleHelpView: View {
     }
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("How to Add Titles")
-                        .underline()
-                        .font(.system(size: 40))
-                        .bold()
-                        .frame(maxWidth: .infinity, alignment: .center)
+                    HelpSheetTitle("How to Add Titles")
                     
                     HStack {
                         Spacer()
                         VStack(alignment: .center, spacing: 4) {
                             Text("Paste a valid title page's URL into text box")
-                                .font(.system(size: 17))
+                                .font(.body)
                             Text("OR")
                                 .font(.title2)
                                 .bold()
                             Text("Use the In-App Browser (**Recommended**)")
                                 .padding(.bottom, 10)
-                                .font(.system(size: 17))
+                                .font(.body)
                         }
                         Spacer()
                     }
                     
                     Text("In-App Browser Guide")
-                        .font(.title)
+                        .font(.title2)
                         .bold()
                         .underline()
                         .padding(.bottom, 5)
 
-                    Text("• The **'Add Title'** button will turn ").font(.system(size: 18)) + Text("GREEN").foregroundColor(.green).font(.system(size: 18)) + Text(" when there is a potential title that can be added to the library.")
-                        .font(.system(size: 18))
+                    Text("• The **'Add Title'** button will turn ").font(.body) + Text("GREEN").foregroundStyle(.green).font(.body) + Text(" when there is a potential title that can be added to the library.")
+                        .font(.body)
 
                     HStack(alignment: .top) {
                         Text("• Use the title view button to check for validity of current page's title.")
-                            .font(.system(size: 17))
+                            .font(.body)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         
                         Text("• Use the refresh button to recheck the page for title info.")
-                            .font(.system(size: 17))
+                            .font(.body)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal)
@@ -451,34 +378,33 @@ struct AddTitleHelpView: View {
                         VStack {
                             Image(systemName: "list.bullet")
                                 .font(.system(size: 44))
-                                .foregroundColor(.blue)
+                                .foregroundStyle(.blue)
                         }
                         
                         VStack {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 44))
-                                .foregroundColor(.blue)
+                                .foregroundStyle(.blue)
                         }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, -5)
                     
                     Text("Supported Sites")
-                        .font(.title)
+                        .font(.title2)
                         .bold()
                         .underline()
                         .padding(.bottom, 20)
 
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
+                        // Same order as Settings: manga sites on the left, comic sites on the right
                         WebsiteButton(url: "https://mangafire.to/home/", name: "MangaFire")
-                        WebsiteButton(url: "https://readcomiconline.li/", name: "ReadComicOnline")
-                        
-                        //WebsiteButton(url: "https://batcave.biz/", name: "BatCave")
+                        WebsiteButton(url: "https://batcave.biz/", name: "BatCave")
+                        WebsiteButton(url: "https://weebcentral.com/", name: "Weeb Central")
+                        WebsiteButton(url: "https://readcomicsonline.ru/", name: "ReadComicsOnline")
+
                         //WebsiteButton(url: "https://comicbookplus.com/", name: "ComicBookPlus")
-                        //WebsiteButton(url: "https://mangaberri.com/, name: "MangaBerri")
-                        //WebsiteButton(url: "https://weebcentral.com/, name: "WeebCentral")
-                        
-                        
+                        //WebsiteButton(url: "https://mangaberri.com/", name: "MangaBerri")
                     }
                     .padding(.horizontal)
                     .padding(.bottom)
@@ -490,10 +416,10 @@ struct AddTitleHelpView: View {
                         .underline()
                         .tracking(1.5)
                     Text("• If you don't see a title you'd like to read on one of the supported sites, try Googling 'read [TITLE] online' as there are typically sites that exclusively host that title and are usually compatible with the app.")
-                        .font(.system(size: 18))
+                        .font(.body)
                         .tracking(0.8)
                     Text("• If you would like a site to become compatible, request it by copying the email below and sending a message to our team.")
-                        .font(.system(size: 18))
+                        .font(.body)
                         .tracking(0.8)
                     
                     HStack {
@@ -503,7 +429,7 @@ struct AddTitleHelpView: View {
                             showCopiedAlert = true
                         }) {
                             Text("Copy Team Email Here")
-                                .foregroundColor(.blue)
+                                .foregroundStyle(.blue)
                                 .underline()
                                 .font(.title)
                                 .padding(.top, 4)
@@ -525,17 +451,17 @@ struct AddTitleHelpView: View {
                 if isiPhone {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button(action: {
-                            presentationMode.wrappedValue.dismiss()
+                            dismiss()
                         }) {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.title2)
-                                .foregroundColor(.gray)
+                                .foregroundStyle(.gray)
                         }
                     }
                 }
             }
         }
-        .frame(height: isiPad ? 900 : nil)
+        .frame(height: isiPad ? 820 : nil) // Same height as the other help screens on iPad
     }
 }
     
@@ -551,13 +477,13 @@ struct WebsiteButton: View {
             showCopiedAlert = true
         }) {
             Text(name)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundColor(.blue)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.blue)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
                 .background(Color.blue.opacity(0.1))
-                .cornerRadius(8)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
                         .stroke(Color.blue.opacity(0.3), lineWidth: 1)

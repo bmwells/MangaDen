@@ -124,12 +124,10 @@ class ReaderCoordinator: ObservableObject {
                     originalImages.wrappedValue = finalImages
                     loadedImages.wrappedValue = finalImages
                     isLoadingFromStorage.wrappedValue = false
-                                        
+
+                    // Pick the starting page before the reader appears, so it opens there
+                    setInitialPageIndex()
                     isChapterReady.wrappedValue = true
-                    
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                        setInitialPageIndex()
-                    }
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -141,39 +139,19 @@ class ReaderCoordinator: ObservableObject {
     }
     
     static func markChapterAsRead(chapter: Chapter, titleID: UUID) {
-        do {
-            let fileManager = FileManager.default
-            guard let documentsDirectory = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-                return
-            }
-            
-            // Load the current title using titleID, not chapter ID
-            let titlesDirectory = documentsDirectory.appendingPathComponent("Titles")
-            let titleFile = titlesDirectory.appendingPathComponent("\(titleID.uuidString).json")
-            
-            guard fileManager.fileExists(atPath: titleFile.path) else {
-                print("Title file not found for title ID: \(titleID)")
-                return
-            }
-            
-            let titleData = try Data(contentsOf: titleFile)
-            var title = try JSONDecoder().decode(Title.self, from: titleData)
-            
-            // Update the chapter's read status
-            if let chapterIndex = title.chapters.firstIndex(where: { $0.id == chapter.id }) {
-                title.chapters[chapterIndex].isRead = true
-                
-                // Save the updated title
-                let updatedTitleData = try JSONEncoder().encode(title)
-                try updatedTitleData.write(to: titleFile)
-                
-                NotificationCenter.default.post(name: .chapterReadStatusChanged, object: nil)
-                NotificationCenter.default.post(name: .titleUpdated, object: nil)
-            } else {
-                print("Chapter not found in title: \(chapter.formattedChapterNumber)")
-            }
-        } catch {
-            print("Error marking chapter as read: \(error)")
+        var found = false
+        TitleStore.update(titleID) { title in
+            guard let index = title.chapters.firstIndex(where: { $0.id == chapter.id }) else { return false }
+            found = true
+            guard title.chapters[index].isRead != true else { return false }
+            title.chapters[index].isRead = true
+            return true
+        }
+        if found {
+            NotificationCenter.default.post(name: .chapterReadStatusChanged, object: nil)
+            NotificationCenter.default.post(name: .titleUpdated, object: nil)
+        } else {
+            print("Chapter not found in title: \(chapter.formattedChapterNumber)")
         }
     }
     

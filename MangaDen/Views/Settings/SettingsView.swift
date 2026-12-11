@@ -26,252 +26,252 @@ struct SettingsView: View {
     @State private var selectedAccentColor: String = "systemBlue"
     @State private var showSavedAlert = false
     
-    // Keyboard state
-    @State private var isKeyboardVisible = false
-    
     // Get current accent color
     private var currentAccentColor: Color {
         Color.fromStorage(accentColor)
     }
     
     var body: some View {
-        NavigationView {
-            ZStack(alignment: .bottom) {
-                ScrollViewReader { proxy in
-                    Form {
-                        // User Preferences
-                        Section(header: Text("User Preferences")) {
-                            
-                            // Dark Mode
-                            Toggle("Dark Mode", isOn: $isDarkMode)
-                            
-                            // Reading Direction
-                            HStack {
-                                Text("Default Reading Direction")
-                                    .foregroundColor(.primary)
+        NavigationStack {
+            Form {
+                // User Preferences
+                Section(header: Text("User Preferences")) {
+                    
+                    // Dark Mode
+                    Toggle("Dark Mode", isOn: $isDarkMode)
+                    
+                    // Reading Direction
+                    HStack {
+                        Text("Default Reading Direction")
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        
+                        Spacer()
+                        
+                        HStack(spacing: 0) {
+                            Button(action: { defaultReadingDirection = .leftToRight }) {
+                                Text("L to R")
+                                    .font(.subheadline.weight(.medium))
                                     .lineLimit(1)
-                                
-                                Spacer()
-                                
-                                HStack(spacing: 0) {
-                                    Button(action: { defaultReadingDirection = .leftToRight }) {
-                                        Text("L to R")
-                                            .font(.system(size: 14, weight: .medium))
-                                            .foregroundColor(defaultReadingDirection == .leftToRight ? .white : currentAccentColor)
-                                            .frame(width: 60, height: 32)
-                                            .background(defaultReadingDirection == .leftToRight ? currentAccentColor : Color.clear)
-                                            .cornerRadius(6)
-                                    }
-                                    .buttonStyle(PlainButtonStyle())
-                                    
-                                    Button(action: { defaultReadingDirection = .rightToLeft }) {
-                                        Text("R to L")
-                                            .font(.system(size: 14, weight: .medium))
-                                            .foregroundColor(defaultReadingDirection == .rightToLeft ? .white : currentAccentColor)
-                                            .frame(width: 60, height: 32)
-                                            .background(defaultReadingDirection == .rightToLeft ? currentAccentColor : Color.clear)
-                                            .cornerRadius(6)
-                                        
-                                    }
-                                    .buttonStyle(PlainButtonStyle())
-                                }
-                                .background(currentAccentColor.opacity(0.1))
-                                .cornerRadius(8)
+                                    .minimumScaleFactor(0.7)
+                                    .foregroundStyle(defaultReadingDirection == .leftToRight ? .white : currentAccentColor)
+                                    .frame(width: 60, height: 32)
+                                    .background(defaultReadingDirection == .leftToRight ? currentAccentColor : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
                             }
+                            .buttonStyle(PlainButtonStyle())
                             
-                            // Default Title Refresh Period
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Default Title Refresh Period")
-                                    .foregroundColor(.primary)
+                            Button(action: { defaultReadingDirection = .rightToLeft }) {
+                                Text("R to L")
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                    .foregroundStyle(defaultReadingDirection == .rightToLeft ? .white : currentAccentColor)
+                                    .frame(width: 60, height: 32)
+                                    .background(defaultReadingDirection == .rightToLeft ? currentAccentColor : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
                                 
-                                // Custom segmented control that properly reacts to accent color
-                                HStack(spacing: 0) {
-                                    ForEach(RefreshPeriod.allCases, id: \.self) { period in
-                                        Button(action: {
-                                            refreshPeriod = period.rawValue
-                                        }) {
-                                            Text(period.displayName)
-                                                .font(.system(size: 12, weight: .medium))
-                                                .foregroundColor(RefreshPeriod(rawValue: refreshPeriod) == period ? .white : currentAccentColor)
-                                                .frame(maxWidth: .infinity, minHeight: 32)
-                                                .background(RefreshPeriod(rawValue: refreshPeriod) == period ? currentAccentColor : Color.clear)
-                                                .cornerRadius(6)
-                                        }
-                                        .buttonStyle(PlainButtonStyle())
-                                        
-                                        if period != RefreshPeriod.allCases.last {
-                                            Spacer().frame(width: 4)
-                                        }
-                                    }
-                                }
-                                .background(currentAccentColor.opacity(0.1))
-                                .cornerRadius(8)
                             }
-                            .padding(.vertical, 4)
-                            
-                            // Default Browser Website
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Default Browser Website")
-                                    .foregroundColor(.primary)
-                                
-                                HStack {
-                                    TextField("Enter website URL", text: $browserWebsiteInput)
-                                        .textFieldStyle(RoundedBorderTextFieldStyle())
-                                        .keyboardType(.URL)
-                                        .autocapitalization(.none)
-                                        .disableAutocorrection(true)
-                                        .submitLabel(.done) // Change return key to "Done"
-                                        .onSubmit {
-                                            // Handle Done button press
-                                            saveBrowserWebsite()
-                                        }
-                                        .onAppear {
-                                            // Initialize the input field with the stored value
-                                            browserWebsiteInput = formatWebsiteForDisplay(defaultBrowserWebsite)
-                                        }
-                                    
-                                    Spacer()
-                                    
-                                    Button("Save") {
-                                        saveBrowserWebsite()
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .tint(currentAccentColor)
-                                    .font(.headline.weight(.bold))
-                                    .padding(.leading, 10)
-                                    .padding(.vertical, 10)
-                                    .disabled(browserWebsiteInput.isEmpty)
-                                }
-                                
-                                if showInvalidURLError {
-                                    Text("Please enter a valid website (e.g., google.com or https://website.com)")
-                                        .font(.caption)
-                                        .foregroundColor(.red)
-                                }
-                            }
-                            .padding(.vertical, 4)
-                            
-                            // Accent Color
-                            HStack {
-                                Text("Accent Color")
-                                    .foregroundColor(.primary)
-                                
-                                Spacer()
-                                
+                            .buttonStyle(PlainButtonStyle())
+                        }
+                        .background(currentAccentColor.opacity(0.1))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    
+                    // Default Title Refresh Period
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Default Title Refresh Period")
+                            .foregroundStyle(.primary)
+                        
+                        // Custom segmented control that properly reacts to accent color
+                        HStack(spacing: 0) {
+                            ForEach(RefreshPeriod.allCases, id: \.self) { period in
                                 Button(action: {
-                                    selectedAccentColor = accentColor
-                                    showAccentColorPicker = true
+                                    refreshPeriod = period.rawValue
                                 }) {
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .fill(currentAccentColor)
-                                        .frame(width: 40, height: 40)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 6)
-                                                .stroke(Color.gray.opacity(0.3), lineWidth: 1)
-                                        )
+                                    Text(period.displayName)
+                                        .font(.caption.weight(.medium))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.7)
+                                        .foregroundStyle(RefreshPeriod(rawValue: refreshPeriod) == period ? .white : currentAccentColor)
+                                        .frame(maxWidth: .infinity, minHeight: 32)
+                                        .background(RefreshPeriod(rawValue: refreshPeriod) == period ? currentAccentColor : Color.clear)
+                                        .clipShape(RoundedRectangle(cornerRadius: 6))
                                 }
                                 .buttonStyle(PlainButtonStyle())
-                            }
-                            .padding(.vertical, 4)
-                            
-                            
-                        }
-                        .id("userPreferences") // Add ID for scrolling
-                        
-                        
-                        // Manage Storage
-                        Section(header: Text("Manage Storage")) {
-                            HStack(alignment: .center) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("Uninstall ALL Downloads")
-                                        .foregroundColor(.primary)
-                                    
-                                    // Storage size display
-                                    HStack {
-                                        Text("Total Download Size:")
-                                            .font(.footnote)
-                                            .foregroundColor(.gray)
-                                        Text(totalDownloadSize)
-                                            .font(.subheadline)
-                                            .foregroundColor(currentAccentColor)
-                                            .fontWeight(.medium)
-                                    }
-                                }
                                 
-                                Spacer()
-                                
-                                if isUninstalling {
-                                    ProgressView()
-                                        .scaleEffect(0.8)
-                                } else {
-                                    Button(action: {
-                                        if totalDownloadSize == "0 MB" {
-                                            showNoDownloadsAlert = true
-                                        } else {
-                                            showUninstallAllConfirmation = true
-                                        }
-                                    }) {
-                                        Image(systemName: "trash")
-                                            .font(.system(size: 25))
-                                            .foregroundColor(.red)
-                                            .padding(8)
-                                            .background(Color.red.opacity(0.1))
-                                            .cornerRadius(8)
-                                    }
-                                    .buttonStyle(PlainButtonStyle())
+                                if period != RefreshPeriod.allCases.last {
+                                    Spacer().frame(width: 4)
                                 }
                             }
-                            .padding(.vertical, 4)
                         }
+                        .background(currentAccentColor.opacity(0.1))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .padding(.vertical, 4)
+                    
+                    // Default Browser Website
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Default Browser Website")
+                            .foregroundStyle(.primary)
                         
+                        HStack {
+                            TextField("Enter website URL", text: $browserWebsiteInput)
+                                .textFieldStyle(RoundedBorderTextFieldStyle())
+                                .keyboardType(.URL)
+                                .autocapitalization(.none)
+                                .disableAutocorrection(true)
+                                .submitLabel(.done) // Change return key to "Done"
+                                .onSubmit {
+                                    // Handle Done button press
+                                    saveBrowserWebsite()
+                                }
+                                .onAppear {
+                                    // Initialize the input field with the stored value
+                                    browserWebsiteInput = formatWebsiteForDisplay(defaultBrowserWebsite)
+                                }
+                            
+                            Spacer()
+                            
+                            Button("Save") {
+                                saveBrowserWebsite()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(currentAccentColor)
+                            .font(.headline.weight(.bold))
+                            .padding(.leading, 10)
+                            .padding(.vertical, 10)
+                            .disabled(browserWebsiteInput.isEmpty)
+                        }
+
+                        // Supported sites: one tap fills the field and saves it
+                        // Two per row, so each name stays readable
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                            ForEach(["mangafire.to", "batcave.biz", "weebcentral.com", "readcomicsonline.ru"], id: \.self) { site in
+                                Button {
+                                    browserWebsiteInput = site
+                                    saveBrowserWebsite()
+                                } label: {
+                                    // Shrinks rather than truncating, so the full name shows on narrow phones
+                                    Text(site)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.6)
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.bordered) // a bordered style keeps each button's tap separate in the list row
+                                .tint(currentAccentColor)
+                                .controlSize(.small)
+                                .font(.caption.weight(.semibold))
+                            }
+                        }
+
+                        if showInvalidURLError {
+                            Text("Please enter a valid website (e.g., google.com or https://website.com)")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
                     }
-                    .listSectionSpacing(.compact)
-                    .onAppear {
-                        // Scroll to top when view appears
-                        proxy.scrollTo("userPreferences", anchor: .top)
+                    .padding(.vertical, 4)
+                    
+                    // Accent Color
+                    HStack {
+                        Text("Accent Color")
+                            .foregroundStyle(.primary)
+                        
+                        Spacer()
+                        
+                        Button(action: {
+                            selectedAccentColor = accentColor
+                            showAccentColorPicker = true
+                        }) {
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(currentAccentColor)
+                                .frame(width: 40, height: 40)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(Color.gray.opacity(0.3), lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(PlainButtonStyle())
                     }
+                    .padding(.vertical, 4)
+                    
+                    
                 }
                 
-                // Bottom section with help button and version - only show when keyboard is hidden
-                if !isKeyboardVisible {
-                    VStack(spacing: 0) {
-                        // Help Button
-                        HStack {
-                            Spacer()
-                            Button(action: {
-                                showHelp = true
-                            }) {
-                                Image(systemName: "questionmark")
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 24, height: 24)
-                                    .foregroundColor(currentAccentColor)
-                                    .padding(20)
-                                    .background(Circle().fill(currentAccentColor.opacity(0.2)))
+                
+                // Manage Storage
+                Section(header: Text("Manage Storage")) {
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Uninstall ALL Downloads")
+                                .foregroundStyle(.primary)
+                            
+                            // Storage size display
+                            HStack {
+                                Text("Total Download Size:")
+                                    .font(.footnote)
+                                    .foregroundStyle(.gray)
+                                Text(totalDownloadSize)
+                                    .font(.subheadline)
+                                    .foregroundStyle(currentAccentColor)
+                                    .fontWeight(.medium)
                             }
-                            Spacer()
                         }
-                        .padding(.bottom, 10)
-                        .background(Color(.systemGroupedBackground))
                         
-                        //MARK: - Version
-                        VStack {
-                            Text("Version 1.3.5")
-                                .font(.title3)
-                                .foregroundColor(.primary)
-                                .padding(.bottom, 55)
-                                .frame(maxWidth: .infinity)
+                        Spacer()
+                        
+                        if isUninstalling {
+                            ProgressView()
+                                .scaleEffect(0.8)
+                        } else {
+                            Button(action: {
+                                if totalDownloadSize == "0 MB" {
+                                    showNoDownloadsAlert = true
+                                } else {
+                                    showUninstallAllConfirmation = true
+                                }
+                            }) {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 25))
+                                    .foregroundStyle(.red)
+                                    .padding(8)
+                                    .background(Color.red.opacity(0.1))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(PlainButtonStyle())
                         }
-                        .background(Color(.systemGroupedBackground))
                     }
+                    .padding(.vertical, 4)
+                }
+                
+                // Help and version scroll with the settings, so nothing covers the last rows
+                Section {
+                    VStack(spacing: 16) {
+                        //MARK: - Version
+                        Text("Version 1.3.5")
+                            .font(.title3)
+                            .foregroundStyle(.primary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
                 }
             }
+            .listSectionSpacing(.compact)
+            .navigationBarTitleDisplayMode(.inline)
+            // Keep the last row above the app's custom tab bar
+            .contentMargins(.bottom, 60, for: .scrollContent)
             .toolbar {
                 // Page title
                 ToolbarItem(placement: .principal) {
                     Text("Settings")
                         .font(.largeTitle)
                         .bold()
+                }
+
+                // Help button, in the same place as on Downloads
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    HelpButton { showHelp = true }
                 }
             }
             .alert("Uninstall ALL Downloads", isPresented: $showUninstallAllConfirmation) {
@@ -307,18 +307,7 @@ struct SettingsView: View {
                     }
                 )
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                withAnimation(.easeOut(duration: 0.25)) {
-                    isKeyboardVisible = true
-                }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-                withAnimation(.easeOut(duration: 0.25)) {
-                    isKeyboardVisible = false
-                }
-            }
         }
-        .navigationViewStyle(StackNavigationViewStyle())
         .onAppear {
             tabBarManager.isTabBarHidden = false
             totalDownloadSize = calculateTotalDownloadSize()
@@ -373,40 +362,14 @@ struct SettingsView: View {
     }
     
     private func updateAllTitleFiles() {
-        do {
-            let fileManager = FileManager.default
-            guard let documentsDirectory = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-                return
+        // Mark every chapter of every title as not downloaded
+        TitleStore.updateAll { title in
+            guard title.chapters.contains(where: { $0.isDownloaded == true || ($0.fileSize ?? 0) != 0 }) else { return false }
+            for index in title.chapters.indices {
+                title.chapters[index].isDownloaded = false
+                title.chapters[index].fileSize = 0
             }
-            
-            let titlesDirectory = documentsDirectory.appendingPathComponent("Titles")
-            
-            // Check if titles directory exists
-            if fileManager.fileExists(atPath: titlesDirectory.path) {
-                let titleFiles = try fileManager.contentsOfDirectory(at: titlesDirectory, includingPropertiesForKeys: nil)
-                
-                for titleFile in titleFiles where titleFile.pathExtension == "json" {
-                    do {
-                        let data = try Data(contentsOf: titleFile)
-                        var title = try JSONDecoder().decode(Title.self, from: data)
-                        
-                        // Update all chapters to not downloaded
-                        for index in title.chapters.indices {
-                            title.chapters[index].isDownloaded = false
-                            title.chapters[index].fileSize = 0
-                        }
-                        
-                        // Save the updated title
-                        let updatedData = try JSONEncoder().encode(title)
-                        try updatedData.write(to: titleFile)
-                        
-                    } catch {
-                        print("Error updating title file \(titleFile.lastPathComponent): \(error)")
-                    }
-                }
-            }
-        } catch {
-            print("Error accessing title files: \(error)")
+            return true
         }
     }
     
@@ -541,7 +504,7 @@ struct SettingsView: View {
 // MARK: Settings Help View
 struct SettingsHelpView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.dismiss) private var dismiss
     @State private var showCopiedAlert = false
     
     // Check if device is iPad
@@ -555,39 +518,36 @@ struct SettingsHelpView: View {
     }
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     // Settings Guide
-                    Text("Settings Guide")
-                        .font(.title)
-                        .bold()
-                        .padding(.bottom, 20)
+                    HelpSheetTitle("Settings Guide")
                     
                     Text("**User Preferences**")
                         .font(.title2)
                         .underline()
                         .frame(maxWidth: .infinity, alignment: .center)
                     
-                    Text("**Dark Mode**").font(.system(size: 20)).italic() + Text(": Toggle between light and dark app appearance.")
-                        .font(.system(size: 20))
+                    Text("**Dark Mode**").font(.title3).italic() + Text(": Toggle between light and dark app appearance.")
+                        .font(.title3)
                     
-                    Text("**Default Reading Direction**").font(.system(size: 20)).italic() + Text(": Choose between Left to Right (L to R) or Right to Left (L to R) reading direction.")
-                        .font(.system(size: 20))
+                    Text("**Default Reading Direction**").font(.title3).italic() + Text(": Choose between Left to Right (L to R) or Right to Left (R to L) reading direction.")
+                        .font(.title3)
                     
-                    Text("**Default Title Refresh Period**").font(.system(size: 20)).italic() + Text(": Set how frequently titles should automatically check for new chapters. Options range from everytime the title is opened to monthly updates.")
-                        .font(.system(size: 20))
+                    Text("**Default Title Refresh Period**").font(.title3).italic() + Text(": Set how frequently titles should automatically check for new chapters. Options range from everytime the title is opened to monthly updates.")
+                        .font(.title3)
                     
-                    Text("**Default Browser Website**").font(.system(size: 20)).italic() + Text(": Set your preferred default website that will open when using the in-app browser. Enter any valid website URL.")
-                        .font(.system(size: 20))
+                    Text("**Default Browser Website**").font(.title3).italic() + Text(": Set your preferred default website that will open when using the in-app browser. Enter any valid website URL.")
+                        .font(.title3)
                     
-                    Text("**Accent Color**").font(.system(size: 20)).italic() + Text(": Customize the app's accent color to match your personal style. Choose from a variety of color options.")
-                        .font(.system(size: 20))
+                    Text("**Accent Color**").font(.title3).italic() + Text(": Customize the app's accent color to match your personal style. Choose from a variety of color options.")
+                        .font(.title3)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -596,13 +556,13 @@ struct SettingsHelpView: View {
                         .font(.title2)
                         .underline()
                         .frame(maxWidth: .infinity, alignment: .center)
-                    Text("**Uninstall All Downloads**").font(.system(size: 20)).italic() + Text(": Remove all downloaded chapters from your device to free up storage space.")
-                        .font(.system(size: 20))
+                    Text("**Uninstall All Downloads**").font(.title3).italic() + Text(": Remove all downloaded chapters from your device to free up storage space.")
+                        .font(.title3)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -616,7 +576,7 @@ struct SettingsHelpView: View {
                         .underline()
                         .tracking(1.5)
                     Text("• For any questions or concerns feel free to email our team by copying the email below")
-                        .font(.system(size: 18))
+                        .font(.body)
                         .tracking(1.0)
                     
                     HStack {
@@ -626,7 +586,7 @@ struct SettingsHelpView: View {
                             showCopiedAlert = true
                         }) {
                             Text("Copy Team Email Here")
-                                .foregroundColor(.blue)
+                                .foregroundStyle(.blue)
                                 .underline()
                                 .font(.title)
                                 .padding(.top, 4)
@@ -650,11 +610,11 @@ struct SettingsHelpView: View {
                 if isiPhone {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button(action: {
-                            presentationMode.wrappedValue.dismiss()
+                            dismiss()
                         }) {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.title2)
-                                .foregroundColor(.gray)
+                                .foregroundStyle(.gray)
                         }
                     }
                 }

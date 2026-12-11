@@ -20,6 +20,7 @@ extension Notification.Name {
     // MARK: - Title Management
     static let titleAdded = Notification.Name("titleAdded")
     static let titleAddedSuccess = Notification.Name("titleAddedSuccess")
+    static let titleAddFailed = Notification.Name("titleAddFailed")
     static let titleDeleted = Notification.Name("titleDeleted")
     static let titleUpdated = Notification.Name("titleUpdated")
     static let titlePinned = Notification.Name("titlePinned")

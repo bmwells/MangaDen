@@ -17,6 +17,8 @@ struct ReaderView: View {
         
     @EnvironmentObject private var tabBarManager: TabBarManager
     @StateObject private var readerJava = ReaderViewJava()
+    @AppStorage("accentColor") private var accentColor: String = "systemBlue"
+    private var currentAccentColor: Color { Color.fromStorage(accentColor) }
     @Environment(\.dismiss) private var dismiss
     @State private var currentPageIndex: Int = 0
     @State private var showNavigationBars: Bool = true
@@ -58,6 +60,15 @@ struct ReaderView: View {
         return originalImages
     }
     
+    // Scroll anchor that lines up `currentPageIndex` when the pages first appear. Every page is one
+    // screen wide, so page i of n sits at x = i / (n - 1) of the scrollable range.
+    private var initialScrollAnchor: UnitPoint {
+        let count = displayImages.count
+        guard count > 1 else { return .leading }
+        let index = max(0, min(count - 1, currentPageIndex))
+        return UnitPoint(x: CGFloat(index) / CGFloat(count - 1), y: 0.5)
+    }
+
     // Computed property for displayed page number
     private var displayedPageNumber: Int {
         let totalPages = displayImages.count
@@ -399,12 +410,12 @@ struct ReaderView: View {
             
             Text("Loading chapter...")
                 .font(.headline)
-                .foregroundColor(.white)
+                .foregroundStyle(.white)
             
             if !downloadProgress.isEmpty {
                 Text(downloadProgress)
                     .font(.subheadline)
-                    .foregroundColor(.white.opacity(0.8))
+                    .foregroundStyle(.white.opacity(0.8))
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
                     .minimumScaleFactor(0.8)
@@ -449,42 +460,69 @@ struct ReaderView: View {
     private var storageLoadingView: some View {
         ProgressView("Loading from storage...")
             .scaleEffect(1.5)
-            .foregroundColor(.white)
+            .foregroundStyle(.white)
     }
 
     private var onlineLoadingView: some View {
         ProgressView("Loading chapter...")
             .scaleEffect(1.5)
-            .foregroundColor(.white)
+            .foregroundStyle(.white)
     }
 
     private func errorView(error: String) -> some View {
-        VStack(spacing: 20) {
-            Text("ERROR")
-                .font(.title)
-                .fontWeight(.bold)
-                .foregroundColor(.red)
-            
-            Text("Chapter failed to load. Please exit and try again.")
-                .font(.body)
-                .foregroundColor(.white)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal)
-        }
+        loadFailedView(
+            title: "Couldn't Load Chapter",
+            // The specific reason (no connection, a security check, a timeout) helps more than a generic line
+            message: error
+        )
     }
 
     private var emptyContentView: some View {
-        VStack(spacing: 20) {
-            Text("NO CONTENT")
-                .font(.title)
-                .fontWeight(.bold)
-                .foregroundColor(.red)
-            
-            Text("Unable to load chapter content. Please exit and try again.")
+        loadFailedView(
+            title: "No Pages Found",
+            message: "This chapter didn't have any pages to show."
+        )
+    }
+
+    /// Shared screen for a chapter that failed to load, with a way to try again without leaving
+    private func loadFailedView(title: String, message: String) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.largeTitle)
+                .foregroundStyle(.red)
+
+            Text(title)
+                .font(.title2)
+                .bold()
+                .foregroundStyle(.white)
+
+            Text(message)
                 .font(.body)
-                .foregroundColor(.white)
+                .foregroundStyle(.white.opacity(0.8))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)
+
+            Button(action: retryLoading) {
+                Label("Try Again", systemImage: "arrow.clockwise")
+                    .font(.headline)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(currentAccentColor)
+            .padding(.top, 8)
+        }
+        .padding()
+    }
+
+    /// Loads the chapter again from the same place it first loaded from
+    private func retryLoading() {
+        readerJava.error = nil
+        isChapterReady = false
+        if isDownloaded {
+            loadFromStorage()
+        } else {
+            loadChapter()
         }
     }
     
@@ -518,6 +556,9 @@ struct ReaderView: View {
                         }
                     }
                     .scrollTargetBehavior(.paging)
+                    // Open directly on the starting page. Right-to-left stores page 1 last, so
+                    // without this the reader would flash the chapter's last page first.
+                    .defaultScrollAnchor(initialScrollAnchor, for: .initialOffset)
                     .ignoresSafeArea(.all, edges: .bottom)
                     .onAppear {
                         scrollProxy = proxy
@@ -613,7 +654,7 @@ struct ReaderView: View {
         }) {
             Image(systemName: "chevron.left")
                 .font(.title2)
-                .foregroundColor(.white)
+                .foregroundStyle(.white)
                 .padding(8)
         }
     }
@@ -622,10 +663,10 @@ struct ReaderView: View {
         VStack {
             Text("Chapter \(chapter.formattedChapterNumber)")
                 .font(.headline)
-                .foregroundColor(.white)
+                .foregroundStyle(.white)
             Text("\(displayedPageNumber)/\(displayImages.count)")
                 .font(.caption)
-                .foregroundColor(.white)
+                .foregroundStyle(.white)
                 .onAppear {
                 }
         }
@@ -639,7 +680,7 @@ struct ReaderView: View {
         }) {
             Image(systemName: "plus.magnifyingglass")
                 .font(.title2)
-                .foregroundColor(.white)
+                .foregroundStyle(.white)
                 .padding(8)
         }
     }
@@ -650,7 +691,7 @@ struct ReaderView: View {
         }) {
             Image(systemName: "square.and.arrow.down")
                 .font(.title2)
-                .foregroundColor(.white)
+                .foregroundStyle(.white)
                 .padding(8)
                 .padding(.trailing, 10)
         }

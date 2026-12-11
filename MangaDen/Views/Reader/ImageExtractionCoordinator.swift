@@ -42,11 +42,44 @@ class ImageExtractionCoordinator: ObservableObject {
     // MARK: - Cancellation & State Tracking
     var isCancelled = false
     var isExtracting = false
+    /// True while the page is a "verify you are human" check (set by the last site extraction)
+    private(set) var blockedBySecurityCheck = false
+    /// The site whose check blocked the last extraction, e.g. "batcave.biz"
+    private(set) var blockedSiteHost: String?
+
+    static func siteHost(of url: URL?) -> String? {
+        guard let host = url?.host?.lowercased() else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
     private var currentExtractionTask: Task<Void, Never>?
     private var currentDownloadTask: Task<Void, Never>?
     
     // MARK: - Image Cache (merged from ImageCacheManager)
     private var imageCache: [String: UIImage] = [:]
+
+    /// Browser identity and cookies for image requests to sites behind a "verify you are human" check
+    private struct BrowserSession {
+        let siteHost: String
+        let userAgent: String?
+        let cookies: [HTTPCookie]
+
+        func covers(_ url: URL) -> Bool {
+            guard let host = url.host else { return false }
+            return host == siteHost || host.hasSuffix("." + siteHost)
+        }
+
+        /// The Cookie header the web view itself would send to this URL
+        func cookieHeader(for url: URL) -> String? {
+            guard let host = url.host else { return nil }
+            let matching = cookies.filter { cookie in
+                let domain = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
+                let domainMatches = host == domain || (cookie.domain.hasPrefix(".") && host.hasSuffix("." + domain))
+                return domainMatches && url.path.hasPrefix(cookie.path)
+            }
+            return HTTPCookie.requestHeaderFields(with: matching)["Cookie"]
+        }
+    }
+    private var browserSession: BrowserSession?
     
     private func getCachedImage(for key: String) -> UIImage? {
         return imageCache[key]
@@ -58,6 +91,8 @@ class ImageExtractionCoordinator: ObservableObject {
     
     func clearCache() {
         imageCache.removeAll()
+        // The last chapter's pages, which otherwise stay in memory until the next chapter loads
+        images = []
     }
     
     // MARK: - Progress Updates
@@ -70,11 +105,19 @@ class ImageExtractionCoordinator: ObservableObject {
     
     // MARK: - Execute All Strategies
         
-    func executeAllExtractionStrategies(webView: WKWebView, onComplete: @escaping (Bool) -> Void) {
+    func executeAllExtractionStrategies(webView: WKWebView, allowSiteSpecific: Bool = true, onComplete: @escaping (Bool) -> Void) {
         // Reset cancellation state at start
         isCancelled = false
         isExtracting = true
-        
+        blockedBySecurityCheck = false
+        blockedSiteHost = nil
+
+        // Sites with a dedicated extractor skip the generic strategies
+        if allowSiteSpecific, let site = ScrapedSite(url: webView.url), site.isChapterPage(webView.url) {
+            executeSiteExtraction(site, webView: webView, onComplete: onComplete)
+            return
+        }
+
         let dispatchGroup = DispatchGroup()
         var strategyResults: [ExtractionResult] = []
         var completedStrategies = 0
@@ -180,7 +223,7 @@ class ImageExtractionCoordinator: ObservableObject {
                                 print("EXTRACTION: FINAL RESULTS - \(allImages.count) total images after Strategy 0")
                                 
                                 if allImages.isEmpty {
-                                    self.updateProgress("No images found")
+                                    self.updateProgress("No pages found yet...")
                                     print("EXTRACTION: No images found after all strategies")
                                     onComplete(false)
                                 } else {
@@ -203,7 +246,7 @@ class ImageExtractionCoordinator: ObservableObject {
                 print("EXTRACTION: Sufficient images found (max: \(maxImagesFromSingleStrategy) per strategy), skipping Strategy 0")
                 
                 if allImages.isEmpty {
-                    self.updateProgress("No images found")
+                    self.updateProgress("No pages found yet...")
                     print("EXTRACTION: No images found in strategies 1-3")
                     self.isExtracting = false
                     onComplete(false)
@@ -219,8 +262,161 @@ class ImageExtractionCoordinator: ObservableObject {
         }
     }
     
+    // MARK: - Sites With Their Own Chapter Scripts
+
+    private func executeSiteExtraction(_ site: ScrapedSite, webView: WKWebView, onComplete: @escaping (Bool) -> Void) {
+        updateProgress("Finding pages...")
+        print("EXTRACTION: Using \(site.name) page extraction")
+
+        extractionStrategies.attemptSiteExtraction(site: site, webView: webView) { [weak self] pages, blockedByCheck in
+            guard let self else {
+                onComplete(false)
+                return
+            }
+            if self.isCancelled {
+                self.isExtracting = false
+                onComplete(false)
+                return
+            }
+            if blockedByCheck {
+                // A "verify you are human" page: the generic strategies can't find anything on it
+                // either. When the check clears the page reloads and the reader extracts again.
+                self.blockedSiteHost = Self.siteHost(of: webView.url)
+                self.updateProgress("Waiting for \(self.blockedSiteHost ?? "the site")'s security check...")
+                self.blockedBySecurityCheck = true
+                self.isExtracting = false
+                onComplete(false)
+                return
+            }
+            if pages.isEmpty {
+                // Layout changed or the reader didn't render: fall back to the generic strategies
+                print("EXTRACTION: \(site.name) extraction found nothing, falling back to generic strategies")
+                self.executeAllExtractionStrategies(webView: webView, allowSiteSpecific: false, onComplete: onComplete)
+                return
+            }
+            self.captureBrowserSession(from: webView) {
+                self.downloadImagesInOrder(pages) { success in
+                    self.isExtracting = false
+                    onComplete(success)
+                }
+            }
+        }
+    }
+
+    /// On sites behind a "verify you are human" check the page images sit behind the same check,
+    /// so image requests must carry the reader's own browser identity and its verification cookie
+    private func captureBrowserSession(from webView: WKWebView, then next: @escaping () -> Void) {
+        guard let url = webView.url, let host = url.host,
+              WebViewUserAgentManager.needsDefaultUserAgent(url) else {
+            browserSession = nil
+            next()
+            return
+        }
+        webView.evaluateJavaScript("navigator.userAgent") { [weak self] result, _ in
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    // Page images can come from a subdomain (cdn.<site>), so keep the site's root host
+                    let siteHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+                    self.browserSession = BrowserSession(
+                        siteHost: siteHost,
+                        userAgent: result as? String,
+                        cookies: cookies
+                    )
+                    next()
+                }
+            }
+        }
+    }
+
+    /// Downloads pages whose order is already known, a few at a time, retrying each page.
+    /// Publishes the pages that downloaded, in their original order.
+    private func downloadImagesInOrder(_ pages: [EnhancedImageInfo], onComplete: @escaping (Bool) -> Void) {
+        let total = pages.count
+        updateProgress("Downloading \(total) pages...")
+
+        currentDownloadTask = Task { [weak self] in
+            guard let self else {
+                onComplete(false)
+                return
+            }
+
+            var images = [UIImage?](repeating: nil, count: total)
+            var finished = 0
+
+            // Two rounds: the second retries pages that failed every attempt in the first
+            for round in 0..<2 {
+                let pending = images.indices.filter { images[$0] == nil }
+                if pending.isEmpty || self.isCancelled || Task.isCancelled { break }
+                if round > 0 {
+                    print("DOWNLOAD: Retrying \(pending.count) failed pages")
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                }
+
+                await withTaskGroup(of: (Int, UIImage?).self) { group in
+                    let maxConcurrent = 4
+                    var queue = pending[...]
+
+                    func enqueueNext() {
+                        guard let index = queue.popFirst() else { return }
+                        group.addTask { (index, await self.downloadPage(pages[index])) }
+                    }
+
+                    for _ in 0..<maxConcurrent { enqueueNext() }
+                    for await (index, image) in group {
+                        if let image {
+                            images[index] = image
+                            finished += 1
+                            self.updateProgress("Downloading page \(finished) of \(total)...")
+                        }
+                        if self.isCancelled || Task.isCancelled {
+                            group.cancelAll()
+                            break
+                        }
+                        enqueueNext()
+                    }
+                }
+            }
+
+            if self.isCancelled || Task.isCancelled {
+                onComplete(false)
+                return
+            }
+
+            let downloaded = images.compactMap { $0 }
+            if downloaded.count < total {
+                let missing = images.indices.filter { images[$0] == nil }.map { Int(pages[$0].position) }
+                print("DOWNLOAD: Pages that could not be downloaded: \(missing)")
+            }
+            if downloaded.isEmpty {
+                self.updateProgress("Download failed - no images")
+                onComplete(false)
+            } else {
+                self.updateProgress("Download completed - \(downloaded.count) of \(total) pages ready")
+                self.images = downloaded
+                onComplete(true)
+            }
+        }
+    }
+
+    private func downloadPage(_ page: EnhancedImageInfo) async -> UIImage? {
+        if let cached = getCachedImage(for: page.src) {
+            return cached
+        }
+        for attempt in 0..<3 {
+            if isCancelled || Task.isCancelled { return nil }
+            if attempt > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(attempt) * 1_000_000_000)
+            }
+            if let image = await attemptImageDownload(imageInfo: page, useAlternativeHeaders: attempt == 2) {
+                return image
+            }
+        }
+        return nil
+    }
+
     // MARK: - Image Processing
-    
+
     private func processAndDownloadImages(_ imageInfos: [EnhancedImageInfo], onComplete: ((Bool) -> Void)? = nil) {
         // Check for cancellation before starting
         if isCancelled {
@@ -397,13 +593,26 @@ class ImageExtractionCoordinator: ObservableObject {
             } else {
                 // Default iOS Safari headers
                 request.setValue("image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
-                request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+                request.setValue(WebViewUserAgentManager.mobileUserAgent, forHTTPHeaderField: "User-Agent")
             }
             
-            // CRITICAL: Set referer to manga site to avoid 403 errors
-            request.setValue("https://mangafire.to", forHTTPHeaderField: "Referer")
+            // CRITICAL: Set referer to manga site to avoid 403 errors. Sites with their own
+            // scraper serve images from their own domain; others keep the MangaFire referer.
+            request.setValue(ScrapedSite(url: url)?.referer ?? "https://mangafire.to", forHTTPHeaderField: "Referer")
             request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
             request.setValue("keep-alive", forHTTPHeaderField: "Connection")
+
+            if let session = browserSession, session.covers(url) {
+                // Same identity and cookies as the reader page, or the site's check blocks the image
+                if let userAgent = session.userAgent {
+                    request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+                }
+                if let cookieHeader = session.cookieHeader(for: url) {
+                    request.httpShouldHandleCookies = false
+                    request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+                }
+                request.setValue("image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+            }
             
             print("DOWNLOAD: Downloading from: \(url)")
             
@@ -647,8 +856,10 @@ class ImageExtractionCoordinator: ObservableObject {
             return
         }
         
-        let delay = Double(attempt) * 2.0
-        
+        // Site extractors wait for the page themselves, so only later attempts back off
+        let hasSiteExtractor = ScrapedSite.isChapterPage(webView.url)
+        let delay = hasSiteExtractor ? Double(attempt - 1) * 2.0 : Double(attempt) * 2.0
+
         print("RETRY: Attempt \(attempt) of \(maxAttempts) - waiting \(delay) seconds")
         
         updateProgress("Preparing extraction...")

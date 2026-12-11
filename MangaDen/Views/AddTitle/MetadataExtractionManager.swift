@@ -102,7 +102,7 @@ class MetadataExtractionManager {
     // Save manga metadata to separate JSON file
     static func saveMangaMetadata(_ metadata: [String: Any]) {
         do {
-            let jsonData = try JSONSerialization.data(withJSONObject: metadata, options: [.prettyPrinted])
+            let jsonData = try JSONSerialization.safeData(withJSONObject: metadata, options: [.prettyPrinted])
             
             // Get documents directory
             if let documentsDirectory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {

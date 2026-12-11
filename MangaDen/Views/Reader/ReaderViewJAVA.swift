@@ -7,6 +7,7 @@
 
 import SwiftUI
 import WebKit
+import Combine
 
 @MainActor
 class ReaderViewJava: NSObject, ObservableObject {
@@ -26,6 +27,18 @@ class ReaderViewJava: NSObject, ObservableObject {
     private var extractionFallbackTask: Task<Void, Never>?
     private var extractionRetryCount = 0
     private let maxExtractionRetries = 3
+
+    /// Subscriptions for the reader's whole life. They hold the reader weakly, so it is freed (with
+    /// its pages) once nothing else uses it, and they end with it.
+    private var subscriptions = Set<AnyCancellable>()
+    /// Subscriptions for the chapter being loaded, replaced by each `loadChapter`
+    private var chapterSubscriptions = Set<AnyCancellable>()
+
+    /// True while the chapter page is a "verify you are human" check
+    var isBlockedBySecurityCheck: Bool { extractionCoordinator.blockedBySecurityCheck }
+    var securityCheckMessage: String {
+        "\(extractionCoordinator.blockedSiteHost ?? "The site") is asking to verify you are human. Open the issue in the Browser tab, complete the check, then try again."
+    }
     
     override init() {
         super.init()
@@ -40,40 +53,32 @@ class ReaderViewJava: NSObject, ObservableObject {
     }
     
     private func setupProgressObservation() {
-        Task {
-            for await progress in extractionCoordinator.$extractionProgress.values {
-                if !self.isStopping && !self.isPaused {
-                    await MainActor.run {
-                        self.downloadProgress = progress
-                        print("ReaderViewJava: Progress update - \(progress)")
-                    }
-                }
+        extractionCoordinator.$extractionProgress
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] progress in
+                guard let self, !self.isStopping, !self.isPaused else { return }
+                self.downloadProgress = progress
+                print("ReaderViewJava: Progress update - \(progress)")
             }
-        }
+            .store(in: &subscriptions)
     }
     
     private func setupPauseResumeObservers() {
-        NotificationCenter.default.addObserver(
-            forName: .downloadsPaused,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            print("ReaderViewJava: Received pause notification - stopping extraction")
-            Task { @MainActor in
+        NotificationCenter.default.publisher(for: .downloadsPaused)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                print("ReaderViewJava: Received pause notification - stopping extraction")
                 self?.pauseExtraction()
             }
-        }
-        
-        NotificationCenter.default.addObserver(
-            forName: .downloadsResumed,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            print("ReaderViewJava: Received resume notification")
-            Task { @MainActor in
+            .store(in: &subscriptions)
+
+        NotificationCenter.default.publisher(for: .downloadsResumed)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                print("ReaderViewJava: Received resume notification")
                 self?.isPaused = false
             }
-        }
+            .store(in: &subscriptions)
     }
     
     private func pauseExtraction() {
@@ -127,65 +132,66 @@ class ReaderViewJava: NSObject, ObservableObject {
         // Set up a fallback timer in case extraction doesn't start
         setupExtractionFallbackTimer()
         
-        // Set up observation for extraction coordinator images
-        Task {
-            for await newImages in extractionCoordinator.$images.values {
+        // Observe this chapter's images, loading state and errors (replacing the last chapter's observers)
+        chapterSubscriptions.removeAll()
+
+        extractionCoordinator.$images
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] newImages in
+                guard let self else { return }
                 // Check if we're paused or in the process of stopping
-                if !self.isStopping && !self.isPaused {
-                    print("ReaderViewJava: Received \(newImages.count) images from extraction coordinator")
-                    
-                    // Only update images if we actually got some
-                    if !newImages.isEmpty {
-                        self.images = newImages
-                        
-                        // If we have images and are still loading, update the state
-                        if self.isLoading {
-                            print("ReaderViewJava: Images received, updating loading state to false")
-                            self.isLoading = false
-                            self.downloadProgress = "Chapter ready (\(newImages.count) pages)!"
-                            self.error = nil
-                        }
-                    }
-                } else {
+                guard !self.isStopping && !self.isPaused else {
                     print("ReaderViewJava: Ignoring images received during pause/stop process")
+                    return
+                }
+                print("ReaderViewJava: Received \(newImages.count) images from extraction coordinator")
+
+                // Only update images if we actually got some
+                guard !newImages.isEmpty else { return }
+                self.images = newImages
+
+                // If we have images and are still loading, update the state
+                if self.isLoading {
+                    print("ReaderViewJava: Images received, updating loading state to false")
+                    self.isLoading = false
+                    self.downloadProgress = "Chapter ready (\(newImages.count) pages)!"
+                    self.error = nil
                 }
             }
-        }
-        
-        // Set up observation for web view loading state
-        Task {
-            for await loadingState in webViewManager.$isLoading.values {
+            .store(in: &chapterSubscriptions)
+
+        webViewManager.$isLoading
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] loadingState in
+                guard let self else { return }
                 print("ReaderViewJava: WebView loading state: \(loadingState)")
                 // Only update if we don't have images yet and not stopping/paused
-                if self.images.isEmpty && !self.isStopping && !self.isPaused {
-                    self.isLoading = loadingState
-                    if loadingState {
-                        self.downloadProgress = "Loading webpage..."
-                    } else {
-                        // WebView finished loading but extraction hasn't started
-                        if !self.hasExtractionStarted && self.images.isEmpty && !self.isStopping {
-                            self.downloadProgress = "Webpage loaded, preparing extraction..."
-                            // Force extraction start if it hasn't happened
-                            self.forceStartExtractionIfNeeded()
-                        }
-                    }
+                guard self.images.isEmpty && !self.isStopping && !self.isPaused else { return }
+                self.isLoading = loadingState
+                if loadingState {
+                    self.downloadProgress = "Loading webpage..."
+                } else if !self.hasExtractionStarted && self.images.isEmpty && !self.isStopping {
+                    // WebView finished loading but extraction hasn't started
+                    self.downloadProgress = "Webpage loaded, preparing extraction..."
+                    // Force extraction start if it hasn't happened
+                    self.forceStartExtractionIfNeeded()
                 }
             }
-        }
-        
-        // Set up observation for errors
-        Task {
-            for await newError in webViewManager.$error.values {
+            .store(in: &chapterSubscriptions)
+
+        webViewManager.$error
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] newError in
+                guard let self else { return }
                 print("ReaderViewJava: WebView error: \(newError ?? "nil")")
-                if !self.isStopping && !self.isPaused {
-                    self.error = newError
-                    if newError != nil {
-                        self.isLoading = false
-                        self.downloadProgress = "Error loading chapter"
-                    }
+                guard !self.isStopping && !self.isPaused else { return }
+                self.error = newError
+                if newError != nil {
+                    self.isLoading = false
+                    self.downloadProgress = "Error loading chapter"
                 }
             }
-        }
+            .store(in: &chapterSubscriptions)
     }
 
     private func setupExtractionFallbackTimer() {
@@ -294,7 +300,7 @@ class ReaderViewJava: NSObject, ObservableObject {
             Task { @MainActor in
                 self.isLoading = false
                 self.downloadProgress = "Failed to extract images"
-                self.error = "Could not load images after multiple attempts"
+                self.error = self.isBlockedBySecurityCheck ? self.securityCheckMessage : "Could not load images after multiple attempts"
             }
             return
         }
@@ -348,7 +354,7 @@ extension ReaderViewJava: WKNavigationDelegate {
         
         // Wait a bit longer before starting extraction to ensure DOM is fully populated
         // This gives time for JavaScript to execute and lazy-loaded images to appear
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + renderDelay(for: webView)) { [weak self] in
             guard let self = self else { return }
             
             // Double-check cancellation state after delay
@@ -362,6 +368,12 @@ extension ReaderViewJava: WKNavigationDelegate {
         }
     }
     
+    /// Seconds to let a page render before extracting. Site extractors (MangaFire, ReadComicsOnline) wait for the
+    /// page themselves, so they start right away.
+    private func renderDelay(for webView: WKWebView) -> Double {
+        ScrapedSite.isChapterPage(webView.url) ? 0 : 2.0
+    }
+
     private func startExtractionProcess(webView: WKWebView) {
         // Mark extraction as started
         hasExtractionStarted = true
@@ -375,10 +387,13 @@ extension ReaderViewJava: WKNavigationDelegate {
     
     private func performExtraction(webView: WKWebView, isRetry: Bool) {
         // Store the extraction task for potential cancellation
+        let delay = renderDelay(for: webView)
         currentExtractionTask = Task { [weak self] in
             // Add a small delay to ensure the page is fully rendered
-            try? await Task.sleep(nanoseconds: 2_000_000_000) // 2 seconds
-            
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+
             // Check for cancellation/pause after delay
             if Task.isCancelled || self?.extractionCoordinator.isCancelled == true ||
                self?.isStopping == true || self?.isPaused == true {
@@ -423,7 +438,8 @@ extension ReaderViewJava: WKNavigationDelegate {
                                     self?.handleExtractionRetry(webView: webView, reason: "No images extracted")
                                 } else {
                                     print("ReaderViewJava: Failed to extract images after all retries")
-                                    self?.error = "Failed to extract images after multiple attempts"
+                                    self?.error = self?.isBlockedBySecurityCheck == true
+                                        ? self?.securityCheckMessage : "Failed to extract images after multiple attempts"
                                     self?.isLoading = false
                                 }
                             }

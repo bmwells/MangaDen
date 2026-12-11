@@ -12,6 +12,11 @@ struct DownloadsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var isClearingQueue = false
     @State private var showHelp = false
+
+    // Measured heights of each section's rows, used to size the sections to their contents
+    @State private var downloadingRowsHeight: CGFloat = 0
+    @State private var completedRowsHeight: CGFloat = 0
+    @State private var failedRowsHeight: CGFloat = 0
     @AppStorage("accentColor") private var accentColor: String = "systemBlue"
         
     // Get current accent color
@@ -19,8 +24,20 @@ struct DownloadsView: View {
         Color.fromStorage(accentColor)
     }
     
+    /// Height of the tab bar ContentView draws over the bottom of the page
+    private static let tabBarHeight: CGFloat = 74
+
+    /// Height of the first `rows` rows of a list whose rows measure `total` together, or all of them
+    /// if there are fewer
+    private func rowsHeight(_ total: CGFloat, count: Int, rows: Int, spacing: CGFloat) -> CGFloat {
+        guard count > 0, total > 0 else { return 0 }
+        guard count > rows else { return total }
+        let rowHeight = (total - spacing * CGFloat(count - 1)) / CGFloat(count)
+        return rowHeight * CGFloat(rows) + spacing * CGFloat(rows - 1)
+    }
+
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ZStack {
                 VStack(spacing: 12) {
                     // Current Downloads Section
@@ -28,7 +45,7 @@ struct DownloadsView: View {
                         HStack {
                             Text("Downloading")
                                 .font(.headline)
-                                .foregroundColor(.primary)
+                                .foregroundStyle(.primary)
                                 .padding(.top, 8)
                             
                             Spacer()
@@ -40,7 +57,7 @@ struct DownloadsView: View {
                                 }) {
                                     Image(systemName: downloadManager.pauseResumeIcon)
                                         .font(.title)
-                                        .foregroundColor(.white)
+                                        .foregroundStyle(.white)
                                         .padding(12)
                                         .background(downloadManager.pauseResumeColor)
                                         .clipShape(Circle())
@@ -54,39 +71,46 @@ struct DownloadsView: View {
                                     clearQueueWithLoading()
                                 }
                                 .font(.subheadline)
-                                .foregroundColor(.red)
+                                .foregroundStyle(.red)
                                 .disabled(isClearingQueue)
                             }
                         }
                         
                         if downloadManager.downloadQueue.isEmpty {
                             Text("No active downloads")
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .padding()
                         } else {
                             ScrollView {
-                                LazyVStack(spacing: 8) {
+                                VStack(spacing: 8) {
                                     ForEach(downloadManager.downloadQueue) { task in
                                         DownloadTaskRow(task: task, isPaused: downloadManager.isPaused)
                                     }
                                 }
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { downloadingRowsHeight = $0 }
                             }
-                            .frame(maxHeight: UIDevice.current.userInterfaceIdiom == .pad ? 340 : 256)
+                            // As tall as its rows (at least one row), scrolling once it reaches its share of the screen
+                            .frame(
+                                minHeight: rowsHeight(downloadingRowsHeight, count: downloadManager.downloadQueue.count, rows: 1, spacing: 8),
+                                maxHeight: downloadingRowsHeight
+                            )
                         }
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(.systemGray6))
-                    .cornerRadius(12)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    // Gets its space first; Completed only keeps its minimum
+                    .layoutPriority(2)
                     
                     // Completed Downloads Section
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text("Completed")
                                 .font(.headline)
-                                .foregroundColor(.primary)
+                                .foregroundStyle(.primary)
                             
                             Spacer()
                             
@@ -95,31 +119,36 @@ struct DownloadsView: View {
                                     downloadManager.clearCompleted()
                                 }
                                 .font(.subheadline)
-                                .foregroundColor(.red)
+                                .foregroundStyle(.red)
                             }
                         }
                         
                         if downloadManager.completedDownloads.isEmpty {
                             Text("No completed downloads")
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .padding()
                         } else {
                             ScrollView {
-                                LazyVStack(spacing: 6) {
+                                VStack(spacing: 6) {
                                     ForEach(downloadManager.completedDownloads) { task in
                                         CompletedDownloadRow(task: task)
                                     }
                                 }
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { completedRowsHeight = $0 }
                             }
-                            .frame(maxHeight: UIDevice.current.userInterfaceIdiom == .pad ? 230 : 150)
+                            // Fills the space left, keeping room for about two rows however long Downloading gets
+                            .frame(
+                                minHeight: rowsHeight(completedRowsHeight, count: downloadManager.completedDownloads.count, rows: 2, spacing: 6),
+                                maxHeight: completedRowsHeight
+                            )
                         }
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(.systemGray6))
-                    .cornerRadius(12)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
                     
                     // Failed Downloads Section - Only show when there are failed downloads
                     if !downloadManager.failedDownloads.isEmpty {
@@ -127,7 +156,7 @@ struct DownloadsView: View {
                             HStack {
                                 Text("Failed")
                                     .font(.headline)
-                                    .foregroundColor(.primary)
+                                    .foregroundStyle(.primary)
                                 
                                 Spacer()
                                 
@@ -135,29 +164,38 @@ struct DownloadsView: View {
                                     downloadManager.clearFailed()
                                 }
                                 .font(.subheadline)
-                                .foregroundColor(.red)
+                                .foregroundStyle(.red)
                             }
                             
                             ScrollView {
-                                LazyVStack(spacing: 6) {
+                                VStack(spacing: 6) {
                                     ForEach(downloadManager.failedDownloads) { task in
                                         FailedDownloadRow(task: task)
                                     }
                                 }
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { failedRowsHeight = $0 }
                             }
-                            .frame(maxHeight: 150)
+                            // Up to two rows, then scrolls
+                            .frame(height: rowsHeight(failedRowsHeight, count: downloadManager.failedDownloads.count, rows: 2, spacing: 6))
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color(.systemGray6))
-                        .cornerRadius(12)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .layoutPriority(1)
                     }
-                    
-                    Spacer()
                 }
+                // Stop above the app's tab bar, which is drawn over the page from the screen's bottom edge
+                .padding(.bottom, Self.tabBarHeight + 12)
+                // Sections sit at the top; Completed takes the room Downloading doesn't use
+                .frame(maxHeight: .infinity, alignment: .top)
+                .ignoresSafeArea(.container, edges: .bottom)
+                .animation(.easeInOut(duration: 0.25), value: downloadManager.downloadQueue.count)
+                .animation(.easeInOut(duration: 0.25), value: downloadManager.completedDownloads.count)
+                .animation(.easeInOut(duration: 0.25), value: downloadManager.failedDownloads.count)
                 .padding(.horizontal, 8)
-                .padding(.vertical, -30)
+                .padding(.top, -30)
                 .toolbar {
                     // Page title
                     ToolbarItem(placement: .principal) {
@@ -168,19 +206,16 @@ struct DownloadsView: View {
                     
                     // Help button
                     ToolbarItem(placement: .navigationBarTrailing) {
-                        Button(action: {
-                            showHelp = true
-                        }) {
-                            Image(systemName: "questionmark.circle")
-                                .font(.system(size: 22))
-                                .foregroundColor(currentAccentColor)
-                        }
-                        .padding(.trailing, 10)
+                        HelpButton { showHelp = true }
                     }
                 }
                 .background(Color(.systemGroupedBackground))
                 .blur(radius: isClearingQueue ? 3 : 0)
                 .allowsHitTesting(!isClearingQueue)
+                .onAppear {
+                    // Downloads left queued when the app last closed start again here
+                    downloadManager.resumePendingDownloads()
+                }
                 
                 // Loading Popup
                 if isClearingQueue {
@@ -195,7 +230,7 @@ struct DownloadsView: View {
                         
                         Text("Clearing queue...")
                             .font(.headline)
-                            .foregroundColor(.white)
+                            .foregroundStyle(.white)
                     }
                     .padding(30)
                     .background(
@@ -206,7 +241,6 @@ struct DownloadsView: View {
                 }
             }
         }
-        .navigationViewStyle(StackNavigationViewStyle())
         .sheet(isPresented: $showHelp) {
             DownloadsHelpView()
         }
@@ -230,7 +264,7 @@ struct DownloadsView: View {
 // MARK: Downloads Help View
 struct DownloadsHelpView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.dismiss) private var dismiss
     
     // Check if device is iPad
     private var isiPad: Bool {
@@ -243,29 +277,25 @@ struct DownloadsHelpView: View {
     }
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     // Downloads Guide
-                    Text("Downloads Guide")
-                        .font(.title)
-                        .bold()
-                        .padding(.top, 20)
-                        .padding(.bottom, 20)
+                    HelpSheetTitle("Downloads Guide")
                     
                     Text("**Downloading Section**")
                         .font(.title2)
                         .underline()
                         .frame(maxWidth: .infinity, alignment: .center)
                     Text("Displays chapters currently being downloaded. Use the pause/resume button to temporarily stop or restart all active downloads. Cancel individual downloads with the 'Cancel' button, or remove the entire queue at once using 'Clear all'.")
-                        .font(.system(size: 18))
+                        .font(.body)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .tracking(1.0)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400) // Changed from fixed width to maxWidth
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -275,14 +305,14 @@ struct DownloadsHelpView: View {
                         .underline()
                         .frame(maxWidth: .infinity, alignment: .center)
                     Text("Shows successfully downloaded chapters that are available for offline reading. Use the 'Clear all' button to clear the list of completed downloads.")
-                        .font(.system(size: 18))
+                        .font(.body)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .tracking(1.0)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -292,14 +322,14 @@ struct DownloadsHelpView: View {
                         .underline()
                         .frame(maxWidth: .infinity, alignment: .center)
                     Text("Shows chapters that failed to download. Click the 'Retry' button to rerun the failed downloads individually. Use the 'Clear all' button to clear the list of failed downloads.")
-                        .font(.system(size: 18))
+                        .font(.body)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .tracking(1.0)
                     
                     //Divider
                     Rectangle()
                         .frame(height: 1)
-                        .foregroundColor(.gray.opacity(0.3))
+                        .foregroundStyle(.gray.opacity(0.3))
                         .frame(maxWidth: 400)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -313,7 +343,7 @@ struct DownloadsHelpView: View {
                         .underline()
                         .tracking(1.5)
                     Text("• If recently downloaded chapter is uninstalled, it must be cleared from the completed section in order to be downloaded again")
-                        .font(.system(size: 18))
+                        .font(.body)
                         .tracking(1.0)
                 }
                 .padding()
@@ -327,11 +357,11 @@ struct DownloadsHelpView: View {
                 if isiPhone {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button(action: {
-                            presentationMode.wrappedValue.dismiss()
+                            dismiss()
                         }) {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.title2)
-                                .foregroundColor(.gray)
+                                .foregroundStyle(.gray)
                         }
                     }
                 }
@@ -396,21 +426,21 @@ struct DownloadTaskRow: View {
                         Text(title)
                             .font(.body)
                             .fontWeight(.medium)
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                     }
                     
                     if !seriesTitle.isEmpty {
                         Text(seriesTitle)
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .italic()
                     }
                     
                     if isPaused && task.status == .downloading {
                         Image(systemName: "pause.circle.fill")
                             .font(.caption)
-                            .foregroundColor(.orange)
+                            .foregroundStyle(.orange)
                     }
                 }
             
@@ -431,11 +461,11 @@ struct DownloadTaskRow: View {
                     if isPaused && task.status == .downloading {
                         Text("Paused")
                             .font(.caption2)
-                            .foregroundColor(.orange)
+                            .foregroundStyle(.orange)
                     } else {
                         Text("\(Int(task.progress * 100))%")
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     
                     Spacer()
@@ -444,7 +474,7 @@ struct DownloadTaskRow: View {
                     if task.status == .downloading && !isPaused {
                         Text(getProgressText())
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
@@ -457,11 +487,11 @@ struct DownloadTaskRow: View {
                 DownloadManager.shared.cancelDownload(chapterId: task.chapter.id)
             }
             .font(.caption)
-            .foregroundColor(.red)
+            .foregroundStyle(.red)
         }
         .padding()
         .background(Color(.systemBackground))
-        .cornerRadius(8)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
         .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.1), radius: 2, x: 0, y: 1)
         .onAppear {
             loadSeriesTitle(for: task.chapter.id) { title in
@@ -484,7 +514,7 @@ struct CompletedDownloadRow: View {
     var body: some View {
         HStack {
             Image(systemName: "checkmark.circle.fill")
-                .foregroundColor(.green)
+                .foregroundStyle(.green)
                 .font(.body)
             
             VStack(alignment: .leading, spacing: 2) {
@@ -493,7 +523,7 @@ struct CompletedDownloadRow: View {
                 if let chapterTitle = task.chapter.title, !chapterTitle.isEmpty {
                     Text(chapterTitle)
                         .font(.body)
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                 }
                 
@@ -502,24 +532,24 @@ struct CompletedDownloadRow: View {
                     if !seriesTitle.isEmpty {
                         Text(seriesTitle)
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .italic()
                     }
                     
                     if !seriesTitle.isEmpty && (task.fileSize > 0 || task.chapter.fileSize ?? 0 > 0) {
                         Text(" - ")
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     
                     if task.fileSize > 0 {
                         Text(formatFileSize(task.fileSize))
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     } else if let chapterFileSize = task.chapter.fileSize, chapterFileSize > 0 {
                         Text(formatFileSize(chapterFileSize))
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -529,7 +559,7 @@ struct CompletedDownloadRow: View {
         .padding(.horizontal)
         .padding(.vertical, 16)
         .background(Color(.systemBackground))
-        .cornerRadius(8)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
         .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.1), radius: 2, x: 0, y: 1)
         .onAppear {
             loadSeriesTitle(for: task.chapter.id) { title in
@@ -555,7 +585,7 @@ struct FailedDownloadRow: View {
     var body: some View {
         HStack {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundColor(.red)
+                .foregroundStyle(.red)
                 .font(.body)
             
             VStack(alignment: .leading, spacing: 4) {
@@ -563,7 +593,7 @@ struct FailedDownloadRow: View {
                 HStack(spacing: 4) {
                     Text("Chapter \(task.chapter.formattedChapterNumber)")
                         .font(.subheadline)
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                     
                     Spacer()
                         .frame(width: 8)
@@ -571,7 +601,7 @@ struct FailedDownloadRow: View {
                     if !seriesTitle.isEmpty {
                         Text(seriesTitle)
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .italic()
                             .lineLimit(1)
                     }
@@ -581,7 +611,7 @@ struct FailedDownloadRow: View {
                 if let error = task.error {
                     Text(error)
                         .font(.caption2)
-                        .foregroundColor(.red)
+                        .foregroundStyle(.red)
                         .lineLimit(2)
                 }
             }
@@ -599,7 +629,7 @@ struct FailedDownloadRow: View {
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(Color(.systemBackground))
-        .cornerRadius(6)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
         .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.1), radius: 2, x: 0, y: 1)
         .onAppear {
             loadSeriesTitle(for: task.chapter.id) { title in

@@ -15,7 +15,7 @@ struct JSONViewerView: View {
     @State private var showingMetadata = false
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             VStack {
                 // Manga Metadata Header
                 if let metadata = mangaMetadata {
@@ -28,7 +28,7 @@ struct JSONViewerView: View {
                         .padding()
                 } else if chapters.isEmpty {
                     Text("No JSON data found")
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .padding()
                 } else {
                     List(chapters) { chapter in
@@ -36,7 +36,7 @@ struct JSONViewerView: View {
                             HStack {
                                 Text(chapter.formattedChapterNumber)
                                     .font(.headline)
-                                    .foregroundColor(.primary)
+                                    .foregroundStyle(.primary)
                                 
                                 Spacer()
                                 
@@ -45,23 +45,23 @@ struct JSONViewerView: View {
                             if let title = chapter.title, !title.isEmpty {
                                 Text(title)
                                     .font(.subheadline)
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                             }
                             
                             if let uploadDate = chapter.uploadDate, !uploadDate.isEmpty {
                                 HStack {
                                     Image(systemName: "calendar")
                                         .font(.caption2)
-                                        .foregroundColor(.gray)
+                                        .foregroundStyle(.gray)
                                     Text(uploadDate)
                                         .font(.caption)
-                                        .foregroundColor(.gray)
+                                        .foregroundStyle(.gray)
                                 }
                             }
                             
                             Text(chapter.url)
                                 .font(.system(.caption, design: .monospaced))
-                                .foregroundColor(.blue)
+                                .foregroundStyle(.blue)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -81,7 +81,7 @@ struct JSONViewerView: View {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Text("\(chapters.count) chapters")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                 }
             }
             .onAppear {
@@ -136,7 +136,7 @@ struct JSONViewerView: View {
                             // Sort chapters by chapter number (descending)
                             parsedChapters.sort { $0.chapterNumber > $1.chapterNumber }
                             
-                            let prettyData = try JSONSerialization.data(withJSONObject: jsonArray, options: [.prettyPrinted])
+                            let prettyData = try JSONSerialization.safeData(withJSONObject: jsonArray, options: [.prettyPrinted])
                             let jsonString = String(data: prettyData, encoding: .utf8) ?? "Failed to decode JSON"
                             
                             DispatchQueue.main.async {
@@ -247,7 +247,7 @@ struct MangaMetadataHeader: View {
                             .frame(width: 60, height: 80)
                             .overlay(
                                 Image(systemName: "photo")
-                                    .foregroundColor(.gray)
+                                    .foregroundStyle(.gray)
                             )
                     }
                 }
@@ -256,7 +256,7 @@ struct MangaMetadataHeader: View {
                     if let author = metadata["author"] as? String {
                         Text("By \(author)")
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     
                     if let status = metadata["status"] as? String {
@@ -264,7 +264,7 @@ struct MangaMetadataHeader: View {
                             Image(systemName: status == "completed" ? "checkmark.circle.fill" :
                                   status == "releasing" ? "arrow.clockwise" :
                                   status == "hiatus" ? "pause.circle" : "xmark.circle")
-                                .foregroundColor(
+                                .foregroundStyle(
                                     status == "completed" ? .green :
                                     status == "releasing" ? .blue :
                                     status == "hiatus" ? .orange : .red
@@ -279,7 +279,7 @@ struct MangaMetadataHeader: View {
         }
         .padding()
         .background(Color(.systemBackground))
-        .cornerRadius(12)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
         .shadow(color: .black.opacity(0.1), radius: 5, x: 0, y: 2)
     }
 }
@@ -290,7 +290,7 @@ struct MangaMetadataDetailView: View {
     @Environment(\.dismiss) private var dismiss
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
                     // Title at the top of detail view
@@ -309,7 +309,7 @@ struct MangaMetadataDetailView: View {
                                 .resizable()
                                 .scaledToFit()
                                 .frame(maxWidth: 300, maxHeight: 400)
-                                .cornerRadius(12)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
                         } placeholder: {
                             RoundedRectangle(cornerRadius: 12)
                                 .fill(Color.gray.opacity(0.3))
@@ -327,7 +327,7 @@ struct MangaMetadataDetailView: View {
                                     .fontWeight(.bold)
                                     .frame(width: 80, alignment: .leading)
                                 Text(author)
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                                 Spacer()
                             }
                         }
@@ -338,7 +338,7 @@ struct MangaMetadataDetailView: View {
                                     .fontWeight(.bold)
                                     .frame(width: 80, alignment: .leading)
                                 Text(status.capitalized)
-                                    .foregroundColor(
+                                    .foregroundStyle(
                                         status == "completed" ? .green :
                                         status == "releasing" ? .blue :
                                         status == "hiatus" ? .orange : .red
@@ -346,7 +346,7 @@ struct MangaMetadataDetailView: View {
                                 Image(systemName: status == "completed" ? "checkmark.circle.fill" :
                                       status == "releasing" ? "arrow.clockwise" :
                                       status == "hiatus" ? "pause.circle" : "xmark.circle")
-                                    .foregroundColor(
+                                    .foregroundStyle(
                                         status == "completed" ? .green :
                                         status == "releasing" ? .blue :
                                         status == "hiatus" ? .orange : .red
@@ -357,7 +357,7 @@ struct MangaMetadataDetailView: View {
                     }
                     .padding()
                     .background(Color(.systemBackground))
-                    .cornerRadius(12)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
                     .shadow(color: .black.opacity(0.1), radius: 5, x: 0, y: 2)
                 }
                 .padding()

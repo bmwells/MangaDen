@@ -33,6 +33,7 @@ struct TitleView: View {
     @State private var showUninstallAllConfirmation = false
     @State private var hiddenChapterURLs: Set<String> = []
     @State private var isRefreshing = false
+    @State private var refreshHandle: TitleRefreshManager.Handle?
     @State private var showRefreshResult = false
     @State private var refreshResultMessage = ""
     @State private var newChaptersCount = 0
@@ -167,11 +168,11 @@ struct TitleView: View {
                                                 .font(.system(size: 25))
                                                 .bold()
                                         }
-                                        .foregroundColor(currentAccentColor)
+                                        .foregroundStyle(currentAccentColor)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 10)
                                         .background(ButtonBackground())
-                                        .cornerRadius(8)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
                                         .padding(.leading, UIDevice.current.userInterfaceIdiom == .pad ? 30 : 5)
                                     }
 
@@ -191,11 +192,11 @@ struct TitleView: View {
                                                 Image(systemName: "bookmark.fill")
                                                     .font(.system(size: 25))
                                             }
-                                            .foregroundColor(currentAccentColor)
+                                            .foregroundStyle(currentAccentColor)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 10)
                                             .background(ButtonBackground())
-                                            .cornerRadius(8)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
                                             .padding(.trailing, UIDevice.current.userInterfaceIdiom == .pad ? 30 : 5)
                                         }
                                     }
@@ -263,7 +264,7 @@ struct TitleView: View {
                 Button(action: { dismiss() }) {
                     Image(systemName: "chevron.left")
                         .font(.title2)
-                        .foregroundColor(currentAccentColor)
+                        .foregroundStyle(currentAccentColor)
                         .padding(8)
                 }
             }
@@ -294,7 +295,7 @@ struct TitleView: View {
                     onDelete: { showDeleteConfirmation = true }
                 )
                 .font(.title2)
-                .foregroundColor(currentAccentColor)
+                .foregroundStyle(currentAccentColor)
                 .padding(8)
                 .disabled(isOfflineMode && isRefreshing) // Only disable refresh when offline
             }
@@ -324,11 +325,13 @@ struct TitleView: View {
                 onSave: saveTitleChanges
             )
         }
-        .refreshOverlay(isRefreshing: isRefreshing)
+        .refreshOverlay(isRefreshing: isRefreshing, onCancel: cancelRefresh)
         .onAppear(perform: onAppearActions)
         .onDisappear {
             // Stop network monitoring when view disappears
             networkMonitor.cancel()
+            // Leaving the title also stops a refresh that's still running
+            if isRefreshing { cancelRefresh() }
         }
         // Listen for bookmark updates
         .onReceive(NotificationCenter.default.publisher(for: .titleUpdated)) { _ in
@@ -507,6 +510,9 @@ struct TitleView: View {
             return
         }
         
+        refreshHandle?.cancel()
+        let handle = TitleRefreshManager.Handle()
+        refreshHandle = handle
         isRefreshing = true
         
         // Mark refresh attempt immediately when starting
@@ -515,8 +521,7 @@ struct TitleView: View {
         // Create a PROPERLY CONFIGURED WebView
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        config.processPool = WKProcessPool() // Important: Use shared process pool
-        
+
         let webView = WKWebView(frame: .zero, configuration: config)
         
         // Set desktop user agent immediately
@@ -528,13 +533,17 @@ struct TitleView: View {
             let navigationDelegate = RefreshNavigationDelegate()
             webView.navigationDelegate = navigationDelegate
             
+            handle.webView = webView
             webView.load(URLRequest(url: url, timeoutInterval: 30.0)) // Increased timeout
             
             // Use the enhanced refresh manager
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { // Increased delay
+                guard !handle.isCancelled else { return }
                 
-                TitleRefreshManager.refreshTitle(in: webView, for: self.title) { result in
+                TitleRefreshManager.refreshTitle(in: webView, for: self.title, handle: handle) { result in
                     DispatchQueue.main.async {
+                        guard !handle.isCancelled else { return }
+                        self.refreshHandle = nil
                         self.isRefreshing = false
                         
                         switch result {
@@ -554,11 +563,19 @@ struct TitleView: View {
                 }
             }
         } else {
+            refreshHandle = nil
             isRefreshing = false
             refreshResultMessage = "Invalid source URL for refresh"
             showRefreshResult = true
             autoRefreshManager.markRefreshAttempt(title)
         }
+    }
+
+    /// Stops the refresh in progress and returns to the title without a result alert.
+    private func cancelRefresh() {
+        refreshHandle?.cancel()
+        refreshHandle = nil
+        withAnimation { isRefreshing = false }
     }
 
     private class RefreshNavigationDelegate: NSObject, WKNavigationDelegate {
@@ -602,11 +619,13 @@ struct TitleView: View {
             }
             
             // Update chapter download status
-            var updatedTitle = title
-            if let chapterIndex = updatedTitle.chapters.firstIndex(where: { $0.id == chapter.id }) {
-                updatedTitle.chapters[chapterIndex].isDownloaded = false
-                saveUpdatedTitle(updatedTitle)
+            TitleStore.update(title.id) { stored in
+                guard let index = stored.chapters.firstIndex(where: { $0.id == chapter.id }) else { return false }
+                stored.chapters[index].isDownloaded = false
+                stored.chapters[index].fileSize = 0
+                return true
             }
+            NotificationCenter.default.post(name: .titleUpdated, object: nil)
             
         } catch {
             print("Error uninstalling chapter: \(error)")
@@ -629,43 +648,18 @@ struct TitleView: View {
             }
             
             // Update all chapters to not downloaded
-            var updatedTitle = title
-            for index in updatedTitle.chapters.indices {
-                updatedTitle.chapters[index].isDownloaded = false
+            TitleStore.update(title.id) { stored in
+                for index in stored.chapters.indices {
+                    stored.chapters[index].isDownloaded = false
+                    stored.chapters[index].fileSize = 0
+                }
+                return true
             }
-            
-            // Save the updated title
-            let titlesDirectory = documentsDirectory.appendingPathComponent("Titles")
-            let titleFile = titlesDirectory.appendingPathComponent("\(title.id.uuidString).json")
-            
-            let titleData = try JSONEncoder().encode(updatedTitle)
-            try titleData.write(to: titleFile)
-                        
+
             NotificationCenter.default.post(name: .titleUpdated, object: nil)
             
         } catch {
             print("Error uninstalling all chapters: \(error)")
-        }
-    }
-    
-    private func saveUpdatedTitle(_ updatedTitle: Title) {
-        do {
-            let fileManager = FileManager.default
-            guard let documentsDirectory = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-                print("Error: Could not access documents directory")
-                return
-            }
-            
-            let titlesDirectory = documentsDirectory.appendingPathComponent("Titles")
-            let titleFile = titlesDirectory.appendingPathComponent("\(title.id.uuidString).json")
-            
-            let titleData = try JSONEncoder().encode(updatedTitle)
-            try titleData.write(to: titleFile)
-                        
-            NotificationCenter.default.post(name: .titleUpdated, object: nil)
-            
-        } catch {
-            print("Error saving updated title: \(error)")
         }
     }
     
@@ -702,95 +696,50 @@ struct TitleView: View {
     }
     
     private func toggleArchiveStatus() {
-        do {
-            let fileManager = FileManager.default
-            guard let documentsDirectory = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-                print("Error: Could not access documents directory")
-                return
-            }
-            
-            // Update the title's archive status
-            var updatedTitle = title
-            updatedTitle.isArchived.toggle()
-            
-            // Save the updated title
-            let titlesDirectory = documentsDirectory.appendingPathComponent("Titles")
-            let titleFile = titlesDirectory.appendingPathComponent("\(title.id.uuidString).json")
-            
-            let titleData = try JSONEncoder().encode(updatedTitle)
-            try titleData.write(to: titleFile)
-            
-            NotificationCenter.default.post(name: .titleUpdated, object: nil)
-            
-            tabBarManager.isTabBarHidden = false
-            dismiss()
-            
-        } catch {
-            print("Error updating archive status: \(error)")
+        // Set the opposite of what this screen shows, on the title as it is stored now
+        let archive = !title.isArchived
+        guard TitleStore.update(title.id, { stored in
+            stored.isArchived = archive
+            return true
+        }) != nil else {
+            print("Error updating archive status: title not found")
+            return
         }
+        NotificationCenter.default.post(name: .titleUpdated, object: nil)
+
+        tabBarManager.isTabBarHidden = false
+        dismiss()
     }
 
     private func deleteTitle() {
         do {
-            let fileManager = FileManager.default
-            guard let documentsDirectory = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-                print("Error: Could not access documents directory")
-                return
-            }
-            
-            // First, uninstall all downloaded chapters for this title
-            uninstallAllChapters()
-            
-            // Delete the title file
-            let titlesDirectory = documentsDirectory.appendingPathComponent("Titles")
-            let titleFile = titlesDirectory.appendingPathComponent("\(title.id.uuidString).json")
-            
-            if fileManager.fileExists(atPath: titleFile.path) {
-                try fileManager.removeItem(at: titleFile)
-            }
-            
-            NotificationCenter.default.post(name: .titleDeleted, object: nil)
-            
-            tabBarManager.isTabBarHidden = false
-            dismiss()
-            
+            try title.deleteFromLibrary()
         } catch {
             print("Error deleting title: \(error)")
         }
+        NotificationCenter.default.post(name: .titleDeleted, object: nil)
+        tabBarManager.isTabBarHidden = false
+        dismiss()
     }
     
     
     private func saveTitleChanges() {
-        do {
-            let fileManager = FileManager.default
-            guard let documentsDirectory = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-                print("Error: Could not access documents directory")
-                return
+        let newTitle = editedTitle
+        let newAuthor = editedAuthor
+        let newStatus = editedStatus
+        let newCover = selectedCoverImage?.jpegData(compressionQuality: 0.8)
+
+        // Only the edited fields change; chapters keep any update made since this screen loaded
+        TitleStore.update(title.id) { stored in
+            stored.title = newTitle
+            stored.author = newAuthor
+            stored.status = newStatus
+            if let newCover {
+                stored.coverImageData = newCover
             }
-            
-            // Update the title with new data
-            var updatedTitle = title
-            updatedTitle.title = editedTitle
-            updatedTitle.author = editedAuthor
-            updatedTitle.status = editedStatus
-            
-            // Update cover image if changed
-            if let newCoverImage = selectedCoverImage {
-                updatedTitle.coverImageData = newCoverImage.jpegData(compressionQuality: 0.8)
-            }
-            
-            // Save the updated title
-            let titlesDirectory = documentsDirectory.appendingPathComponent("Titles")
-            let titleFile = titlesDirectory.appendingPathComponent("\(title.id.uuidString).json")
-            
-            let titleData = try JSONEncoder().encode(updatedTitle)
-            try titleData.write(to: titleFile)
-            
-            NotificationCenter.default.post(name: .titleUpdated, object: nil)
-            
-        } catch {
-            print("Error saving title changes: \(error)")
+            return true
         }
+        NotificationCenter.default.post(name: .titleUpdated, object: nil)
     }
     
     private func archiveButtonText() -> String {
@@ -903,9 +852,12 @@ struct ChapterScrollbar: View {
             }
         }
         .frame(width: 42,  height: 200)
+        // The strip has a fixed width, so its numbers stop growing before they get cut off
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .background(
+            // A system fill that stays visible in both light and dark mode
             RoundedRectangle(cornerRadius: 5)
-                .fill(Color.black.opacity(0.03))
+                .fill(Color(.tertiarySystemFill))
         )
         .clipped()
     }
@@ -942,7 +894,9 @@ struct ChapterScrollbarNumber: View {
         Button(action: onTap) {
             Text(chapter.formattedChapterNumber)
                 .font(.headline)
-                .foregroundColor(currentAccentColor)
+                .foregroundStyle(currentAccentColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .frame(width: 40, height: 20)
                 .contentShape(Rectangle())
         }
@@ -966,14 +920,14 @@ struct OfflineModeBanner: View {
         HStack {
             Image(systemName: "wifi.slash")
                 .font(.title)
-                .foregroundColor(.orange)
+                .foregroundStyle(.orange)
             Text("Offline Mode")
                 .font(.title3)
-                .foregroundColor(.orange)
+                .foregroundStyle(.orange)
         }
         .padding(16)
-        .background(Color.white.opacity(0.1))
-        .cornerRadius(8)
+        // Tinted so it shows on both the light and dark backgrounds
+        .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
         .padding(.horizontal)
     }
 }
