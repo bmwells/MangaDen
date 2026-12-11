@@ -249,7 +249,7 @@ struct SettingsView: View {
                 Section {
                     VStack(spacing: 16) {
                         //MARK: - Version
-                        Text("Version 1.3.5")
+                        Text("Version 1.4.7")
                             .font(.title3)
                             .foregroundStyle(.primary)
                     }
